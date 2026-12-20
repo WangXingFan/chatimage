@@ -20,7 +20,7 @@ func (r rewriteTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 func TestProviderCreateAndReceive(t *testing.T) {
-	for _, kind := range []string{"cloudflare_temp_email", "cloudmail_gen", "moemail", "inbucket", "duckmail", "gptmail", "tempmail_lol", "yyds_mail", "ddg_mail"} {
+	for _, kind := range []string{"cloudflare_temp_email", "cloudmail_gen", "moemail", "inbucket", "duckmail", "gptmail", "tempmail_lol", "mail_cx", "yyds_mail", "ddg_mail"} {
 		t.Run(kind, func(t *testing.T) {
 			calls := map[string]int{}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -92,6 +92,13 @@ func TestProviderCreateAndReceive(t *testing.T) {
 						t.Error("missing TempMail token")
 					}
 					response = object{"emails": []object{row}}
+				case "/v1/inbox/demo@example.org":
+					if r.Header.Get("X-Client-ID") == "" {
+						t.Error("missing Mail.cx client id")
+					}
+					response = object{"emails": []object{{"id": "m1", "to": "demo@example.org", "subject": "验证码 123456", "from_email": "sender@example.org", "created_at": "2026-12-20T10:00:00Z"}}}
+				case "/v1/email/m1":
+					response = object{"id": "m1", "to": "demo@example.org", "subject": "验证码 123456", "from": "sender@example.org", "text_body": "message body", "html_body": "<p>message body</p>", "created_at": "2026-12-20T10:00:00Z"}
 				case "/api/email/addresses":
 					if r.Header.Get("Authorization") != "Bearer ddg-secret" {
 						t.Error("missing DDG token")

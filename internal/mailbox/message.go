@@ -75,7 +75,7 @@ func addressValue(value any) string {
 
 func normalize(row object) (Message, string) {
 	message := Message{ID: str(row, "id", "message_id", "_id", "messageId", "emailId"), Subject: str(row, "subject"), ReceivedAt: messageTime(row)}
-	for _, key := range []string{"from", "sender", "from_address", "sendEmail", "source"} {
+	for _, key := range []string{"from", "sender", "from_address", "from_email", "sendEmail", "source"} {
 		if message.Sender = addressValue(row[key]); message.Sender != "" {
 			break
 		}
@@ -89,8 +89,8 @@ func normalize(row object) (Message, string) {
 	if header := obj(row["header"]); header != nil {
 		recipients += ", " + addressValue(header["To"])
 	}
-	message.Text = str(row, "text", "text_content", "textContent", "content")
-	htmlText := str(row, "html", "html_content", "htmlContent")
+	message.Text = str(row, "text", "text_body", "text_content", "textContent", "content")
+	htmlText := str(row, "html", "html_body", "html_content", "htmlContent")
 	if values, ok := row["html"].([]any); ok {
 		for _, value := range values {
 			htmlText += addressValue(value)

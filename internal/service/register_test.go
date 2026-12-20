@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -15,27 +16,28 @@ import (
 
 	"github.com/WangXingFan/chatimage/internal/config"
 	"github.com/WangXingFan/chatimage/internal/repository"
+	"github.com/WangXingFan/chatimage/internal/sentinel"
 )
 
 func TestSentinelTokens(t *testing.T) {
-	generator := sentinelGenerator{deviceID: "device-1", userAgent: openAIUserAgent, sid: "sid-1"}
-	requirements, err := generator.requirementsToken()
+	config := sentinel.DefaultBrowserConfig
+	requirements, err := config.RequirementsToken()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(requirements, "gAAAAAC") {
+	if !strings.HasPrefix(requirements, "gAAAAAC") || !strings.HasSuffix(requirements, "~S") {
 		t.Fatalf("unexpected requirements prefix: %s", requirements)
 	}
-	decoded, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(requirements, "gAAAAAC"))
+	decoded, err := base64.StdEncoding.DecodeString(strings.TrimSuffix(strings.TrimPrefix(requirements, "gAAAAAC"), "~S"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var config []any
-	if err := json.Unmarshal(decoded, &config); err != nil || len(config) != 18 {
-		t.Fatalf("unexpected requirements payload: len=%d err=%v", len(config), err)
+	var fields []any
+	if err := json.Unmarshal(decoded, &fields); err != nil || len(fields) != 25 {
+		t.Fatalf("unexpected requirements payload: len=%d err=%v", len(fields), err)
 	}
 
-	proof, err := generator.proofToken("seed", "069fba")
+	proof, err := config.ProofToken("seed", "069fba")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,8 +48,18 @@ func TestSentinelTokens(t *testing.T) {
 	if _, err := base64.StdEncoding.DecodeString(payload); err != nil {
 		t.Fatal(err)
 	}
-	if hash := sentinelFNV1A32("seed" + payload); hash[:6] > "069fba" {
-		t.Fatalf("proof does not meet difficulty: %s", hash)
+	hash := uint32(2166136261)
+	for _, char := range "seed" + payload {
+		hash ^= uint32(char)
+		hash *= 16777619
+	}
+	hash ^= hash >> 16
+	hash *= 2246822507
+	hash ^= hash >> 13
+	hash *= 3266489909
+	hash ^= hash >> 16
+	if hex := fmt.Sprintf("%08x", hash); hex[:6] > "069fba" {
+		t.Fatalf("proof does not meet difficulty: %s", hex)
 	}
 }
 

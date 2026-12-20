@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/WangXingFan/chatimage/internal/repository"
+	"github.com/WangXingFan/chatimage/internal/sentinel"
 	"github.com/google/uuid"
 )
 
@@ -36,7 +37,7 @@ const (
 	registerCodeTimeout    = 120 * time.Second
 	registerCodeInterval   = 2 * time.Second
 	registerSentinelBase   = "https://sentinel.openai.com"
-	registerSentinelSDK    = "https://sentinel.openai.com/sentinel/20260124ceb8/sdk.js"
+	registerSecChUA        = `"Chromium";v="157", "Google Chrome";v="157", "Not)A;Brand";v="24"`
 )
 
 type RegisterConfig struct {
@@ -539,27 +540,7 @@ func (r *registerTask) step(level string, format string, args ...any) {
 func (r *registerTask) authorize(ctx context.Context) error {
 	r.setAuthCookie("oai-did", r.deviceID)
 	r.verifier = randomURLSafe(64)
-	challengeHash := sha256.Sum256([]byte(r.verifier))
-	challenge := base64.RawURLEncoding.EncodeToString(challengeHash[:])
-	params := url.Values{
-		"issuer":                {r.authBase},
-		"client_id":             {openAIPlatformClientID},
-		"audience":              {openAIAudience},
-		"redirect_uri":          {r.platformBase + "/auth/callback"},
-		"device_id":             {r.deviceID},
-		"screen_hint":           {"signup"},
-		"max_age":               {"0"},
-		"login_hint":            {r.email},
-		"scope":                 {"openid profile email offline_access"},
-		"response_type":         {"code"},
-		"response_mode":         {"query"},
-		"state":                 {randomURLSafe(32)},
-		"nonce":                 {randomURLSafe(32)},
-		"code_challenge":        {challenge},
-		"code_challenge_method": {"S256"},
-		"auth0Client":           {openAIAuth0Client},
-	}
-	target := r.authBase + "/api/accounts/authorize?" + params.Encode()
+	target := r.authorizeURL("signup")
 	response, err := r.request(ctx, http.MethodGet, target, r.navigateHeaders(r.platformBase+"/"), nil)
 	if err != nil {
 		return fmt.Errorf("platform authorize 失败: %w", err)
@@ -571,13 +552,37 @@ func (r *registerTask) authorize(ctx context.Context) error {
 	return nil
 }
 
+func (r *registerTask) authorizeURL(screenHint string) string {
+	challengeHash := sha256.Sum256([]byte(r.verifier))
+	challenge := base64.RawURLEncoding.EncodeToString(challengeHash[:])
+	params := url.Values{
+		"issuer":                {r.authBase},
+		"client_id":             {openAIPlatformClientID},
+		"audience":              {openAIAudience},
+		"redirect_uri":          {r.platformBase + "/auth/callback"},
+		"device_id":             {r.deviceID},
+		"screen_hint":           {screenHint},
+		"max_age":               {"0"},
+		"login_hint":            {r.email},
+		"scope":                 {"openid profile email offline_access"},
+		"response_type":         {"code"},
+		"response_mode":         {"query"},
+		"state":                 {randomURLSafe(32)},
+		"nonce":                 {randomURLSafe(32)},
+		"code_challenge":        {challenge},
+		"code_challenge_method": {"S256"},
+		"auth0Client":           {openAIAuth0Client},
+	}
+	return r.authBase + "/api/accounts/authorize?" + params.Encode()
+}
+
 func (r *registerTask) registerUser(ctx context.Context) error {
-	token, err := r.sentinelToken(ctx, "username_password_create")
+	tokens, err := r.sentinelTokens(ctx, "username_password_create")
 	if err != nil {
 		return err
 	}
 	headers := r.commonHeaders(r.authBase + "/create-account/password")
-	headers["openai-sentinel-token"] = token
+	r.applySentinelHeaders(headers, tokens)
 	response, err := r.request(ctx, http.MethodPost, r.authBase+"/api/accounts/user/register", headers, map[string]string{
 		"username": r.email,
 		"password": r.password,
@@ -600,43 +605,35 @@ func (r *registerTask) sendOTP(ctx context.Context) error {
 	if response.StatusCode != http.StatusOK && response.StatusCode != http.StatusFound {
 		return registerHTTPError("发送验证码失败", response)
 	}
+	r.step("info", "发送验证码响应 %d: %s", response.StatusCode, truncateRunes(string(response.Body), 300))
 	return nil
 }
 
 func (r *registerTask) validateOTP(ctx context.Context, code string) error {
+	tokens, err := r.sentinelTokens(ctx, "email_otp_validate")
+	if err != nil {
+		return fmt.Errorf("校验验证码失败: %w", err)
+	}
 	headers := r.commonHeaders(r.authBase + "/email-verification")
+	r.applySentinelHeaders(headers, tokens)
 	response, err := r.request(ctx, http.MethodPost, r.authBase+"/api/accounts/email-otp/validate", headers, map[string]string{"code": code})
-	if err == nil && response.StatusCode == http.StatusOK {
-		return nil
-	}
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	token, tokenErr := r.sentinelToken(ctx, "authorize_continue")
-	if tokenErr != nil {
-		if err != nil {
-			return fmt.Errorf("校验验证码失败: %w", err)
-		}
-		return registerHTTPError("校验验证码失败", response)
-	}
-	headers["openai-sentinel-token"] = token
-	response, err = r.request(ctx, http.MethodPost, r.authBase+"/api/accounts/email-otp/validate", headers, map[string]string{"code": code})
 	if err != nil {
 		return fmt.Errorf("校验验证码失败: %w", err)
 	}
 	if response.StatusCode != http.StatusOK {
 		return registerHTTPError("校验验证码失败", response)
 	}
+	r.step("info", "验证码校验响应: %s", truncateRunes(string(response.Body), 500))
 	return nil
 }
 
 func (r *registerTask) createAccount(ctx context.Context) error {
-	token, err := r.sentinelToken(ctx, "oauth_create_account")
+	tokens, err := r.sentinelTokens(ctx, "oauth_create_account")
 	if err != nil {
 		return err
 	}
 	headers := r.commonHeaders(r.authBase + "/about-you")
-	headers["openai-sentinel-token"] = token
+	r.applySentinelHeaders(headers, tokens)
 	response, err := r.request(ctx, http.MethodPost, r.authBase+"/api/accounts/create_account", headers, map[string]string{
 		"name":      r.name,
 		"birthdate": r.birthdate,
@@ -645,6 +642,9 @@ func (r *registerTask) createAccount(ctx context.Context) error {
 		return fmt.Errorf("创建账号资料失败: %w", err)
 	}
 	if response.StatusCode != http.StatusOK && response.StatusCode != http.StatusFound {
+		if strings.Contains(string(response.Body), "registration_disallowed") && r.reauthorizeAfterDisallowed(ctx) {
+			return nil
+		}
 		return registerHTTPError("创建账号资料失败", response)
 	}
 	var payload struct {
@@ -666,6 +666,26 @@ func (r *registerTask) createAccount(ctx context.Context) error {
 		return fmt.Errorf("continue_url 缺少 code: %s", truncateRunes(continueURL, 400))
 	}
 	return nil
+}
+
+func (r *registerTask) reauthorizeAfterDisallowed(ctx context.Context) bool {
+	target := r.authorizeURL("login_or_signup")
+	response, err := r.request(ctx, http.MethodGet, target, r.navigateHeaders(r.platformBase+"/"), nil)
+	if err != nil {
+		r.step("warning", "registration_disallowed 后重新授权失败: %v", err)
+		return false
+	}
+	r.step("info", "registration_disallowed 后重新授权落点: %s", truncateRunes(response.FinalURL, 220))
+	parsed, err := url.Parse(response.FinalURL)
+	if err != nil {
+		return false
+	}
+	code := strings.TrimSpace(parsed.Query().Get("code"))
+	if code == "" {
+		return false
+	}
+	r.oauthCode = code
+	return true
 }
 
 func (r *registerTask) exchangeToken(ctx context.Context) (registerTokens, error) {
@@ -711,17 +731,38 @@ func (r *registerTask) exchangeToken(ctx context.Context) (registerTokens, error
 	}, nil
 }
 
-func (r *registerTask) sentinelToken(ctx context.Context, flow string) (string, error) {
-	generator := sentinelGenerator{deviceID: r.deviceID, userAgent: r.userAgent, sid: uuid.NewString()}
-	requirements, err := generator.requirementsToken()
+type registerSentinelTokens struct {
+	Token string
+	SO    string
+}
+
+func (r *registerTask) applySentinelHeaders(headers map[string]string, tokens registerSentinelTokens) {
+	headers["openai-sentinel-token"] = tokens.Token
+	if tokens.SO != "" {
+		headers["openai-sentinel-so-token"] = tokens.SO
+	}
+}
+
+func (r *registerTask) sentinelTokens(ctx context.Context, flow string) (registerSentinelTokens, error) {
+	config := sentinel.DefaultBrowserConfig
+	config.UserAgent = r.userAgent
+	requirements, err := config.RequirementsToken()
 	if err != nil {
-		return "", err
+		return registerSentinelTokens{}, err
 	}
 	headers := map[string]string{
-		"Content-Type": "text/plain;charset=UTF-8",
-		"Origin":       originOf(r.sentinelBase),
-		"Referer":      r.sentinelBase + "/backend-api/sentinel/frame.html",
-		"User-Agent":   r.userAgent,
+		"Accept":             "*/*",
+		"Content-Type":       "text/plain;charset=UTF-8",
+		"Origin":             originOf(r.sentinelBase),
+		"Referer":            r.sentinelBase + "/backend-api/sentinel/frame.html",
+		"User-Agent":         r.userAgent,
+		"sec-ch-ua":          registerSecChUA,
+		"sec-ch-ua-mobile":   "?0",
+		"sec-ch-ua-platform": `"Windows"`,
+		"sec-fetch-dest":     "empty",
+		"sec-fetch-mode":     "cors",
+		"sec-fetch-site":     "same-origin",
+		"priority":           "u=1, i",
 	}
 	response, err := r.request(ctx, http.MethodPost, r.sentinelBase+"/backend-api/sentinel/req", headers, struct {
 		P    string `json:"p"`
@@ -729,10 +770,10 @@ func (r *registerTask) sentinelToken(ctx context.Context, flow string) (string, 
 		Flow string `json:"flow"`
 	}{requirements, r.deviceID, flow})
 	if err != nil {
-		return "", fmt.Errorf("Sentinel 请求失败: %w", err)
+		return registerSentinelTokens{}, fmt.Errorf("Sentinel 请求失败: %w", err)
 	}
 	if response.StatusCode != http.StatusOK {
-		return "", registerHTTPError("Sentinel 请求失败", response)
+		return registerSentinelTokens{}, registerHTTPError("Sentinel 请求失败", response)
 	}
 	var payload struct {
 		Token       string `json:"token"`
@@ -741,46 +782,74 @@ func (r *registerTask) sentinelToken(ctx context.Context, flow string) (string, 
 			Seed       string `json:"seed"`
 			Difficulty string `json:"difficulty"`
 		} `json:"proofofwork"`
+		Turnstile struct {
+			Required bool   `json:"required"`
+			DX       string `json:"dx"`
+		} `json:"turnstile"`
+		So struct {
+			Required    bool   `json:"required"`
+			CollectorDX string `json:"collector_dx"`
+			SnapshotDX  string `json:"snapshot_dx"`
+		} `json:"so"`
 	}
 	if err := json.Unmarshal(response.Body, &payload); err != nil {
-		return "", fmt.Errorf("Sentinel 响应解析失败: %w", err)
+		return registerSentinelTokens{}, fmt.Errorf("Sentinel 响应解析失败: %w", err)
 	}
 	challenge := strings.TrimSpace(payload.Token)
 	if challenge == "" {
-		return "", errors.New("Sentinel 未返回 challenge")
+		return registerSentinelTokens{}, errors.New("Sentinel 未返回 challenge")
 	}
 	proof := ""
 	if payload.ProofOfWork.Required && strings.TrimSpace(payload.ProofOfWork.Seed) != "" {
-		proof, err = generator.proofToken(payload.ProofOfWork.Seed, payload.ProofOfWork.Difficulty)
+		proof, err = config.ProofToken(payload.ProofOfWork.Seed, payload.ProofOfWork.Difficulty)
 	} else {
-		proof, err = generator.requirementsToken()
+		proof, err = config.RequirementsToken()
 	}
 	if err != nil {
-		return "", err
+		return registerSentinelTokens{}, err
+	}
+	turnstile := ""
+	if payload.Turnstile.Required && strings.TrimSpace(payload.Turnstile.DX) != "" {
+		turnstile, err = sentinel.SolveDX(requirements, payload.Turnstile.DX)
+		if err != nil {
+			return registerSentinelTokens{}, fmt.Errorf("Sentinel turnstile 求解失败: %w", err)
+		}
+	}
+	soHeader := ""
+	if payload.So.Required && strings.TrimSpace(payload.So.CollectorDX) != "" && strings.TrimSpace(payload.So.SnapshotDX) != "" {
+		soValue, err := sentinel.SolveSO(requirements, payload.So.CollectorDX, payload.So.SnapshotDX)
+		if err != nil {
+			return registerSentinelTokens{}, fmt.Errorf("Sentinel SO 求解失败: %w", err)
+		}
+		soHeader, err = sentinel.BuildSOHeader(soValue, challenge, r.deviceID, flow)
+		if err != nil {
+			return registerSentinelTokens{}, err
+		}
 	}
 	r.setAuthCookie("oai-sc", "0"+challenge)
-	data, err := json.Marshal(struct {
-		P    string `json:"p"`
-		T    string `json:"t"`
-		C    string `json:"c"`
-		ID   string `json:"id"`
-		Flow string `json:"flow"`
-	}{proof, "", challenge, r.deviceID, flow})
+	tokenHeader, err := sentinel.BuildTokenHeader(proof, turnstile, challenge, r.deviceID, flow)
 	if err != nil {
-		return "", err
+		return registerSentinelTokens{}, err
 	}
-	return string(data), nil
+	return registerSentinelTokens{Token: tokenHeader, SO: soHeader}, nil
 }
 
 func (r *registerTask) commonHeaders(referer string) map[string]string {
 	return map[string]string{
-		"Accept":          "application/json",
-		"Accept-Language": "en-US,en;q=0.9",
-		"Content-Type":    "application/json",
-		"Origin":          originOf(r.authBase),
-		"Referer":         referer,
-		"User-Agent":      r.userAgent,
-		"oai-device-id":   r.deviceID,
+		"Accept":             "application/json",
+		"Accept-Language":    "en-US,en;q=0.9",
+		"Content-Type":       "application/json",
+		"Origin":             originOf(r.authBase),
+		"Referer":            referer,
+		"User-Agent":         r.userAgent,
+		"oai-device-id":      r.deviceID,
+		"sec-ch-ua":          registerSecChUA,
+		"sec-ch-ua-mobile":   "?0",
+		"sec-ch-ua-platform": `"Windows"`,
+		"sec-fetch-dest":     "empty",
+		"sec-fetch-mode":     "cors",
+		"sec-fetch-site":     "same-origin",
+		"priority":           "u=1, i",
 	}
 }
 
@@ -980,92 +1049,6 @@ func registerResponseDetail(body []byte) string {
 		}
 	}
 	return truncateRunes(string(trimmed), 400)
-}
-
-type sentinelGenerator struct {
-	deviceID  string
-	userAgent string
-	sid       string
-}
-
-func (g sentinelGenerator) config() []any {
-	perfNow := 1000 + mrand.Float64()*49000
-	return []any{
-		"1920x1080",
-		time.Now().UTC().Format("Mon Jan 02 2006 15:04:05 GMT+0000 (Coordinated Universal Time)"),
-		int64(4294705152),
-		1,
-		g.userAgent,
-		registerSentinelSDK,
-		nil,
-		nil,
-		"en-US",
-		int64(20),
-		randomChoice([]string{"vendorSub-undefined", "plugins-undefined", "mimeTypes-undefined", "hardwareConcurrency-undefined"}),
-		randomChoice([]string{"location", "implementation", "URL", "documentURI", "compatMode"}),
-		randomChoice([]string{"Object", "Function", "Array", "Number", "parseFloat", "undefined"}),
-		perfNow,
-		g.sid,
-		"",
-		randomChoice([]int{4, 8, 12, 16}),
-		float64(time.Now().UnixMilli()) - perfNow,
-	}
-}
-
-func (g sentinelGenerator) requirementsToken() (string, error) {
-	config := g.config()
-	config[3] = 1
-	config[9] = int64(5 + mrand.IntN(46))
-	payload, err := encodeSentinelConfig(config)
-	if err != nil {
-		return "", err
-	}
-	return "gAAAAAC" + payload, nil
-}
-
-func (g sentinelGenerator) proofToken(seed string, difficulty string) (string, error) {
-	config := g.config()
-	difficulty = strings.TrimSpace(difficulty)
-	if difficulty == "" {
-		difficulty = "0"
-	}
-	started := time.Now()
-	for nonce := 0; nonce < 500000; nonce++ {
-		config[3] = nonce
-		config[9] = time.Since(started).Milliseconds()
-		payload, err := encodeSentinelConfig(config)
-		if err != nil {
-			return "", err
-		}
-		hash := sentinelFNV1A32(seed + payload)
-		prefixLength := min(len(difficulty), len(hash))
-		if hash[:prefixLength] <= difficulty {
-			return "gAAAAAB" + payload + "~S", nil
-		}
-	}
-	return "", errors.New("Sentinel PoW 求解超时")
-}
-
-func encodeSentinelConfig(config []any) (string, error) {
-	data, err := json.Marshal(config)
-	if err != nil {
-		return "", err
-	}
-	return base64.StdEncoding.EncodeToString(data), nil
-}
-
-func sentinelFNV1A32(text string) string {
-	hash := uint32(2166136261)
-	for _, char := range text {
-		hash ^= uint32(char)
-		hash *= 16777619
-	}
-	hash ^= hash >> 16
-	hash *= 2246822507
-	hash ^= hash >> 13
-	hash *= 3266489909
-	hash ^= hash >> 16
-	return fmt.Sprintf("%08x", hash)
 }
 
 func randomChoice[T any](values []T) T {

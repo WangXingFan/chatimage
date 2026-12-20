@@ -66,6 +66,10 @@ var Types = []ProviderType{
 		{"api_key", "API Key", "secret", false, "", ""},
 		{"domain", "域名", "text", false, "", "支持 *.example.com；留空使用默认域名"},
 	}},
+	{"mail_cx", "Mail.cx", false, []Field{
+		{"api_base", "服务地址", "url", true, "https://mail.cx", ""},
+		{"domain", "域名", "text", false, "ddker.com", "留空使用 ddker.com"},
+	}},
 	{"yyds_mail", "YYDSMail", false, []Field{
 		{"api_base", "服务地址", "url", true, "https://maliapi.215.im/v1", ""},
 		{"api_key", "API Key", "secret", true, "", ""},

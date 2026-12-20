@@ -300,6 +300,12 @@ func (c *Client) Create(ctx context.Context, username, existing string) (Inbox, 
 		if inbox.Address != "" && !strings.Contains(inbox.Address, "@") {
 			inbox.Address += "@duck.com"
 		}
+	case "mail_cx":
+		if domain == "" {
+			domain = "ddker.com"
+		}
+		inbox.Address = username + "@" + domain
+		inbox.Credentials["token"] = "chatgpt2api-" + randomName()
 	case "outlook_token":
 		credentials, parseErr := OutlookCredentials(c.Config["mailboxes"])
 		if parseErr != nil {
@@ -321,7 +327,7 @@ func (c *Client) Create(ctx context.Context, username, existing string) (Inbox, 
 	if !ValidAddress(inbox.Address) {
 		return inbox, fmt.Errorf("%s 未返回有效邮箱地址", c.Kind)
 	}
-	if (c.Kind == "cloudflare_temp_email" || c.Kind == "duckmail" || c.Kind == "tempmail_lol" || c.Kind == "yyds_mail") && inbox.Credentials["token"] == "" || c.Kind == "moemail" && inbox.Credentials["email_id"] == "" {
+	if (c.Kind == "cloudflare_temp_email" || c.Kind == "duckmail" || c.Kind == "tempmail_lol" || c.Kind == "yyds_mail" || c.Kind == "mail_cx") && inbox.Credentials["token"] == "" || c.Kind == "moemail" && inbox.Credentials["email_id"] == "" {
 		return inbox, fmt.Errorf("%s 未返回收件凭证", c.Kind)
 	}
 	return inbox, nil
@@ -382,6 +388,9 @@ func (c *Client) Messages(ctx context.Context, inbox *Inbox) ([]Message, error) 
 		data, err = c.request(ctx, "GET", "/api/emails", headers, url.Values{"email": {inbox.Address}}, nil)
 	case "tempmail_lol":
 		data, err = c.request(ctx, "GET", "/inbox", bearer(c.Config["api_key"]), url.Values{"token": {inbox.Credentials["token"]}}, nil)
+	case "mail_cx":
+		headers = map[string]string{"X-Client-ID": inbox.Credentials["token"], "Origin": "https://mail.cx", "Referer": "https://mail.cx/"}
+		data, err = c.request(ctx, "GET", "/v1/inbox/"+url.PathEscape(inbox.Address), headers, nil, nil)
 	default:
 		return nil, errors.New("不支持的邮箱服务类型")
 	}
@@ -407,6 +416,8 @@ func (c *Client) Messages(ctx context.Context, inbox *Inbox) ([]Message, error) 
 				path = "/messages/" + url.PathEscape(id)
 			case "gptmail":
 				path = "/api/email/" + url.PathEscape(id)
+			case "mail_cx":
+				path = "/v1/email/" + url.PathEscape(id)
 			}
 		}
 		if path != "" {
