@@ -9,8 +9,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/basketikun/chatgpt2api/internal/mailbox"
-	"github.com/basketikun/chatgpt2api/internal/repository"
+	"github.com/WangXingFan/chatimage/internal/mailbox"
+	"github.com/WangXingFan/chatimage/internal/repository"
 )
 
 type MailService struct {

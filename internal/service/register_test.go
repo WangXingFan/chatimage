@@ -1,0 +1,228 @@
+package service
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/WangXingFan/chatimage/internal/config"
+	"github.com/WangXingFan/chatimage/internal/repository"
+)
+
+func TestSentinelTokens(t *testing.T) {
+	generator := sentinelGenerator{deviceID: "device-1", userAgent: openAIUserAgent, sid: "sid-1"}
+	requirements, err := generator.requirementsToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(requirements, "gAAAAAC") {
+		t.Fatalf("unexpected requirements prefix: %s", requirements)
+	}
+	decoded, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(requirements, "gAAAAAC"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var config []any
+	if err := json.Unmarshal(decoded, &config); err != nil || len(config) != 18 {
+		t.Fatalf("unexpected requirements payload: len=%d err=%v", len(config), err)
+	}
+
+	proof, err := generator.proofToken("seed", "069fba")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(proof, "gAAAAAB") || !strings.HasSuffix(proof, "~S") {
+		t.Fatalf("unexpected proof token: %s", proof)
+	}
+	payload := strings.TrimSuffix(strings.TrimPrefix(proof, "gAAAAAB"), "~S")
+	if _, err := base64.StdEncoding.DecodeString(payload); err != nil {
+		t.Fatal(err)
+	}
+	if hash := sentinelFNV1A32("seed" + payload); hash[:6] > "069fba" {
+		t.Fatalf("proof does not meet difficulty: %s", hash)
+	}
+}
+
+func registerTestJWT(email, accountID string) string {
+	claims := map[string]any{
+		"https://api.openai.com/auth": map[string]any{
+			"chatgpt_plan_type":  "free",
+			"chatgpt_account_id": accountID,
+			"chatgpt_user_id":    "user-1",
+		},
+		"https://api.openai.com/profile": map[string]any{"email": email},
+		"exp":                            time.Now().Add(30 * 24 * time.Hour).Unix(),
+		"iat":                            time.Now().Unix(),
+	}
+	payload, _ := json.Marshal(claims)
+	return "e30." + base64.RawURLEncoding.EncodeToString(payload) + ".sig"
+}
+
+func TestRegisterServiceMockFlow(t *testing.T) {
+	ctx := context.Background()
+	repo, err := repository.Open("sqlite:///" + filepath.ToSlash(filepath.Join(t.TempDir(), "register.db")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+
+	mailServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/admin/new_address":
+			io.WriteString(w, `{"address":"demo@example.org","jwt":"inbox-token"}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/mails":
+			if r.Header.Get("Authorization") != "Bearer inbox-token" {
+				t.Errorf("inbox token not sent: %q", r.Header.Get("Authorization"))
+			}
+			io.WriteString(w, `{"results":[{"id":"msg-1","subject":"Your code 123456","text":"Hello"}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer mailServer.Close()
+
+	var flowMu sync.Mutex
+	flows := []string{}
+	sentinelServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method != http.MethodPost || r.URL.Path != "/backend-api/sentinel/req" {
+			http.NotFound(w, r)
+			return
+		}
+		var body struct {
+			Flow string `json:"flow"`
+		}
+		json.NewDecoder(r.Body).Decode(&body)
+		flowMu.Lock()
+		flows = append(flows, body.Flow)
+		flowMu.Unlock()
+		io.WriteString(w, `{"token":"challenge-token","proofofwork":{"required":true,"seed":"seed","difficulty":"069fba"}}`)
+	}))
+	defer sentinelServer.Close()
+
+	accessToken := registerTestJWT("demo@example.org", "acct-1")
+	authServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/accounts/authorize":
+			if r.URL.Query().Get("login_hint") != "demo@example.org" {
+				t.Errorf("unexpected login_hint: %q", r.URL.Query().Get("login_hint"))
+			}
+			if cookie, err := r.Cookie("oai-did"); err != nil || cookie.Value == "" {
+				t.Errorf("missing oai-did cookie: %v", err)
+			}
+			io.WriteString(w, `{}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/accounts/user/register":
+			if r.Header.Get("openai-sentinel-token") == "" {
+				t.Error("register missing sentinel token")
+			}
+			var body map[string]string
+			json.NewDecoder(r.Body).Decode(&body)
+			if body["username"] != "demo@example.org" || body["password"] == "" {
+				t.Errorf("unexpected register body: %v", body)
+			}
+			io.WriteString(w, `{}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/accounts/email-otp/send":
+			io.WriteString(w, `{}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/accounts/email-otp/validate":
+			var body map[string]string
+			json.NewDecoder(r.Body).Decode(&body)
+			if body["code"] != "123456" {
+				t.Errorf("unexpected otp code: %q", body["code"])
+			}
+			io.WriteString(w, `{}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/accounts/create_account":
+			if r.Header.Get("openai-sentinel-token") == "" {
+				t.Error("create_account missing sentinel token")
+			}
+			io.WriteString(w, `{"continue_url":"https://platform.example/auth/callback?code=oauth-code"}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/accounts/oauth/token":
+			var body map[string]string
+			json.NewDecoder(r.Body).Decode(&body)
+			if body["code"] != "oauth-code" || body["code_verifier"] == "" || body["grant_type"] != "authorization_code" {
+				t.Errorf("unexpected token exchange: %v", body)
+			}
+			json.NewEncoder(w).Encode(map[string]string{"access_token": accessToken, "refresh_token": "rt", "id_token": "idt"})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer authServer.Close()
+
+	backendServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Header.Get("ChatGPT-Account-ID") != "acct-1" {
+			t.Errorf("missing account header: %q", r.Header.Get("ChatGPT-Account-ID"))
+		}
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/backend-api/conversation/init":
+			io.WriteString(w, `{"limits_progress":[{"feature_name":"image_gen","remaining":5}]}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/backend-api/accounts/check/v4-2023-04-27":
+			io.WriteString(w, `{"accounts":{"acct-1":{"account":{"account_id":"acct-1","plan_type":"free"},"entitlement":{"has_active_subscription":false}}}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer backendServer.Close()
+
+	proxySvc := NewProxyService(&config.Config{})
+	mailSvc := NewMailService(repo, proxySvc)
+	provider, err := mailSvc.SaveProvider(ctx, "", "mock", "cloudflare_temp_email", true, map[string]string{
+		"api_base": mailServer.URL, "admin_password": "secret", "domain": "example.org",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	accountSvc := NewAccountService(repo, proxySvc).WithUpstreamBaseURLs(backendServer.URL, authServer.URL)
+	svc := NewRegisterService(mailSvc, accountSvc, proxySvc, filepath.Join(t.TempDir(), "register.json"))
+	svc.endpoints = registerEndpoints{Auth: authServer.URL, Platform: "https://platform.example", Sentinel: sentinelServer.URL}
+	svc.codeInterval = 10 * time.Millisecond
+	svc.codeTimeout = 2 * time.Second
+	if _, err := svc.Update(RegisterConfig{ProviderID: provider.ID, Total: 1, Threads: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Stop()
+
+	deadline := time.Now().Add(5 * time.Second)
+	snapshot := svc.Snapshot()
+	for snapshot.Running {
+		if time.Now().After(deadline) {
+			t.Fatalf("register timed out: %#v logs=%v", snapshot.Stats, snapshot.Logs)
+		}
+		time.Sleep(10 * time.Millisecond)
+		snapshot = svc.Snapshot()
+	}
+	if snapshot.Stats.Success != 1 || snapshot.Stats.Fail != 0 {
+		t.Fatalf("unexpected stats: %#v logs=%v", snapshot.Stats, snapshot.Logs)
+	}
+	saved, err := repo.AccountByEmail(ctx, "demo@example.org")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.RefreshToken != "rt" || saved.Type != "free" || saved.AccountID != "acct-1" {
+		t.Fatalf("unexpected saved account: %#v", saved)
+	}
+	flowMu.Lock()
+	defer flowMu.Unlock()
+	hasCreate := false
+	hasAccount := false
+	for _, flow := range flows {
+		hasCreate = hasCreate || flow == "username_password_create"
+		hasAccount = hasAccount || flow == "oauth_create_account"
+	}
+	if !hasCreate || !hasAccount {
+		t.Fatalf("missing sentinel flows: %v", flows)
+	}
+}

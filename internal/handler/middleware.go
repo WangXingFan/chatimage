@@ -3,8 +3,8 @@ package handler
 import (
 	"net/http"
 
-	"github.com/basketikun/chatgpt2api/internal/config"
-	"github.com/basketikun/chatgpt2api/internal/service"
+	"github.com/WangXingFan/chatimage/internal/config"
+	"github.com/WangXingFan/chatimage/internal/service"
 	"github.com/gin-gonic/gin"
 )
 

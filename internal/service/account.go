@@ -15,8 +15,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/basketikun/chatgpt2api/internal/repository"
-	chatgpt "github.com/basketikun/chatgpt2api/internal/upstream"
+	"github.com/WangXingFan/chatimage/internal/repository"
+	chatgpt "github.com/WangXingFan/chatimage/internal/upstream"
 )
 
 const codexClientID = "app_EMoamEEZ73f0CkXaXp7hrann"
@@ -587,7 +587,7 @@ func (s *AccountService) remoteInfo(ctx context.Context, token string) (reposito
 		active = item.AccessToken
 	}
 
-	client := chatgpt.NewOpenAIBackendAPI(active, item.Proxy, s.proxy, s.proxy.config).WithAccountID(item.AccountID)
+	client := s.newBackendAPI(item, active)
 	remaining, resetAfter, err := client.QuotaInfo(ctx)
 	if err != nil && invalidTokenError(err) {
 		refreshed, authFailed, refreshErr := s.refreshTokenForEmail(ctx, email, active, true, 0)
@@ -597,7 +597,7 @@ func (s *AccountService) remoteInfo(ctx context.Context, token string) (reposito
 				return repository.Account{}, err
 			}
 			active = refreshed
-			client = chatgpt.NewOpenAIBackendAPI(active, item.Proxy, s.proxy, s.proxy.config).WithAccountID(item.AccountID)
+			client = s.newBackendAPI(item, active)
 			remaining, resetAfter, err = client.QuotaInfo(ctx)
 		} else if !authFailed {
 			// 刷新遇代理/网络抖动，不标记账号异常

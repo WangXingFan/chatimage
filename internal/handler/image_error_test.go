@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/basketikun/chatgpt2api/internal/service"
+	"github.com/WangXingFan/chatimage/internal/service"
 	"github.com/gin-gonic/gin"
 )
 

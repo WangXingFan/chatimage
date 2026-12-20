@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/basketikun/chatgpt2api/internal/repository"
+	"github.com/WangXingFan/chatimage/internal/repository"
 )
 
 type ConversationService struct{ repo *repository.Repository }

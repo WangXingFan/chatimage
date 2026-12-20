@@ -68,7 +68,7 @@
           <span class="brand-name">ChatGPT2API</span>
           <button type="button" class="brand-version" x-text="'v' + $store.app.version" :data-new="$store.app.hasUpdate" @click="$store.app.openReleases()"></button>
           <span class="spacer"></span>
-          <a class="btn btn-ghost btn-xs btn-square tooltip tooltip-bottom" data-tip="GitHub" href="https://github.com/basketikun/chatgpt2api" target="_blank" rel="noreferrer" aria-label="GitHub"><ui-icon name="github" class="icon-sm"></ui-icon></a>
+          <a class="btn btn-ghost btn-xs btn-square tooltip tooltip-bottom" data-tip="GitHub" href="https://github.com/WangXingFan/chatimage" target="_blank" rel="noreferrer" aria-label="GitHub"><ui-icon name="github" class="icon-sm"></ui-icon></a>
         </div>
 
         <nav class="nav">
@@ -148,7 +148,7 @@
         </template>
       </div>
       <div class="modal-action">
-        <a class="btn btn-sm" :class="$store.app.hasUpdate ? 'btn-primary' : ''" href="https://github.com/basketikun/chatgpt2api" target="_blank" rel="noreferrer">前往 GitHub<ui-icon name="external-link" class="icon-sm"></ui-icon></a>
+        <a class="btn btn-sm" :class="$store.app.hasUpdate ? 'btn-primary' : ''" href="https://github.com/WangXingFan/chatimage" target="_blank" rel="noreferrer">前往 GitHub<ui-icon name="external-link" class="icon-sm"></ui-icon></a>
       </div>
     </div>
     <form method="dialog" class="modal-backdrop"><button>关闭</button></form>
@@ -209,7 +209,7 @@
           <span class="loading loading-spinner loading-xs" x-show="loading"></span>登录
         </button>
       </form>
-      <a class="row login-github" href="https://github.com/basketikun/chatgpt2api" target="_blank" rel="noreferrer"><ui-icon name="github" class="icon-sm"></ui-icon>basketikun/chatgpt2api</a>
+      <a class="row login-github" href="https://github.com/WangXingFan/chatimage" target="_blank" rel="noreferrer"><ui-icon name="github" class="icon-sm"></ui-icon>WangXingFan/chatimage</a>
     </div>
   </template>
 
@@ -314,7 +314,7 @@
           <span class="brand-name">ChatGPT2API</span>
           <button type="button" class="brand-version" x-text="'v' + $store.app.version" :data-new="$store.app.hasUpdate" @click="$store.app.openReleases()"></button>
           <span class="spacer"></span>
-          <a class="btn btn-ghost btn-xs btn-square tooltip tooltip-bottom" data-tip="GitHub" href="https://github.com/basketikun/chatgpt2api" target="_blank" rel="noreferrer" aria-label="GitHub"><ui-icon name="github" class="icon-sm"></ui-icon></a>
+          <a class="btn btn-ghost btn-xs btn-square tooltip tooltip-bottom" data-tip="GitHub" href="https://github.com/WangXingFan/chatimage" target="_blank" rel="noreferrer" aria-label="GitHub"><ui-icon name="github" class="icon-sm"></ui-icon></a>
           <button type="button" class="btn btn-ghost btn-xs btn-square tooltip tooltip-bottom" data-tip="退出登录" aria-label="退出登录" @click="$store.app.logout()"><ui-icon name="log-out" class="icon-sm"></ui-icon></button>
         </div>
         <button type="button" class="btn btn-sm chat-new" @click="newRecord()"><ui-icon name="square-pen" class="icon-sm"></ui-icon>新建</button>
@@ -660,6 +660,94 @@
         </div>
         <form method="dialog" class="modal-backdrop"><button>关闭</button></form>
       </dialog>
+    </div>
+  </template>
+
+  <template id="page-register">
+    <div class="page" x-data="register">
+      <div class="page-head">
+        <h1 class="title-page">自动注册</h1>
+        <div class="row">
+          <button type="button" class="btn btn-ghost btn-sm btn-square tooltip tooltip-left" data-tip="刷新" aria-label="刷新" :disabled="loading" @click="reload()"><ui-icon name="refresh-cw" class="icon-sm" :class="{ spin: loading }"></ui-icon></button>
+          <button type="button" class="btn btn-sm btn-error btn-soft" :disabled="register.running || busy" @click="reset()"><ui-icon name="rotate-ccw" class="icon-sm"></ui-icon>重置</button>
+          <button type="button" class="btn btn-sm" x-show="register.running" :disabled="busy" @click="stop()"><ui-icon name="circle-stop" class="icon-sm"></ui-icon>停止</button>
+          <button type="button" class="btn btn-sm btn-primary" x-show="!register.running" :disabled="busy || !providers.length" @click="start()"><ui-icon name="play" class="icon-sm"></ui-icon>开始注册</button>
+        </div>
+      </div>
+      <div class="vstack vstack-lg">
+        <div class="alert alert-soft alert-warning" x-show="error" x-cloak>
+          <ui-icon name="triangle-alert"></ui-icon>
+          <span class="break-all" x-text="error"></span>
+        </div>
+
+        <section class="panel vstack">
+          <div class="panel-head">
+            <h2 class="title-section">注册配置</h2>
+            <button type="button" class="btn btn-sm" x-show="providers.length" :disabled="busy || register.running || !dirty" @click="save()"><ui-icon name="save" class="icon-sm"></ui-icon>保存</button>
+          </div>
+          <template x-if="loading && !providers.length"><div class="skeleton metric-skeleton"></div></template>
+          <div class="grid grid-3" x-show="providers.length">
+            <div class="field">
+              <label class="field-label" for="register-provider">邮箱服务<span class="tooltip field-help" data-tip="通过所选邮箱服务创建新邮箱并接收验证码；部分邮箱域名可能被上游拒绝"><ui-icon name="info" class="icon-sm"></ui-icon></span></label>
+              <ui-select id="register-provider" class="block" x-model="config.provider_id" :disabled="register.running" placeholder="选择邮箱服务">
+                <template x-for="item in providers" :key="item.id"><option :value="item.id" x-text="item.name"></option></template>
+              </ui-select>
+            </div>
+            <div class="field">
+              <label class="field-label" for="register-total">注册数量</label>
+              <label class="input input-sm"><input id="register-total" type="number" min="1" max="1000" x-model.number="config.total" :disabled="register.running"><span class="text-subtle">个</span></label>
+            </div>
+            <div class="field">
+              <label class="field-label" for="register-threads">并发线程<span class="tooltip field-help" data-tip="同时进行的注册任务数，最多 16 个"><ui-icon name="info" class="icon-sm"></ui-icon></span></label>
+              <label class="input input-sm"><input id="register-threads" type="number" min="1" max="16" x-model.number="config.threads" :disabled="register.running"><span class="text-subtle">个</span></label>
+            </div>
+          </div>
+          <div class="empty" x-show="!loading && !providers.length">
+            <ui-icon name="inbox"></ui-icon>
+            <span>请先在邮箱页添加并启用邮箱服务</span>
+            <button type="button" class="btn btn-sm btn-primary" @click="$go('/mail')">前往邮箱</button>
+          </div>
+        </section>
+
+        <div class="grid grid-4">
+          <div class="metric-tile">
+            <div class="metric-label"><span>成功</span><ui-icon name="circle-check" class="icon-sm"></ui-icon></div>
+            <div class="metric-value text-success" x-text="$num(stats.success || 0)"></div>
+            <div class="metric-meta" x-text="`完成 ${stats.done || 0} / ${stats.total || register.total || 0}`"></div>
+          </div>
+          <div class="metric-tile">
+            <div class="metric-label"><span>失败</span><ui-icon name="circle-x" class="icon-sm"></ui-icon></div>
+            <div class="metric-value" :class="(stats.fail || 0) > 0 ? 'text-danger' : ''" x-text="$num(stats.fail || 0)"></div>
+            <div class="metric-meta" x-text="`运行中 ${stats.running || 0} 个`"></div>
+          </div>
+          <div class="metric-tile">
+            <div class="metric-label"><span>运行中</span><ui-icon name="loader-circle" class="icon-sm" :class="{ spin: register.running }"></ui-icon></div>
+            <div class="metric-value" x-text="$num(stats.running || 0)"></div>
+            <div class="metric-meta" x-text="`并发 ${register.threads || config.threads} 个`"></div>
+          </div>
+          <div class="metric-tile">
+            <div class="metric-label"><span>成功率</span><ui-icon name="gauge" class="icon-sm"></ui-icon></div>
+            <div class="metric-value" x-text="(stats.success_rate || 0) + '%'"></div>
+            <div class="metric-meta" x-text="stats.started_at ? '耗时 ' + $duration((stats.elapsed_seconds || 0) * 1000) : '尚未运行'"></div>
+          </div>
+        </div>
+
+        <section class="panel vstack">
+          <div class="panel-head">
+            <h2 class="title-section">运行日志</h2>
+            <span class="text-muted text-xs num" x-text="`${logs.length} 条`"></span>
+          </div>
+          <div class="empty" x-show="!logs.length"><ui-icon name="scroll-text"></ui-icon><span>暂无注册日志</span></div>
+          <div class="vstack vstack-sm" x-show="logs.length">
+            <template x-for="(item, index) in logs" :key="index + item.time">
+              <div class="row row-start">
+                <span class="mono text-muted nowrap" x-text="$time(item.time)"></span>
+                <span class="grow break-all text-xs" :class="levelClass(item.level)" x-text="item.text"></span>
+              </div>
+            </template>
+          </div>
+        </section>
+      </div>
     </div>
   </template>
 

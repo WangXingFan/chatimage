@@ -1,4 +1,4 @@
-module github.com/basketikun/chatgpt2api
+module github.com/WangXingFan/chatimage
 
 go 1.26.0
 

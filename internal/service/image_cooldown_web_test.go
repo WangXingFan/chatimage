@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/basketikun/chatgpt2api/internal/config"
-	"github.com/basketikun/chatgpt2api/internal/repository"
+	"github.com/WangXingFan/chatimage/internal/config"
+	"github.com/WangXingFan/chatimage/internal/repository"
 	http "github.com/bogdanfinn/fhttp"
 	tls_client "github.com/bogdanfinn/tls-client"
 )

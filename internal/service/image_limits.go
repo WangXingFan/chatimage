@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/basketikun/chatgpt2api/internal/repository"
-	chatgpt "github.com/basketikun/chatgpt2api/internal/upstream"
+	"github.com/WangXingFan/chatimage/internal/repository"
+	chatgpt "github.com/WangXingFan/chatimage/internal/upstream"
 )
 
 type AssistantTextKind int

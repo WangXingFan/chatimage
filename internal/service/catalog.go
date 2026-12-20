@@ -8,9 +8,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/basketikun/chatgpt2api/internal/config"
-	"github.com/basketikun/chatgpt2api/internal/repository"
-	chatgpt "github.com/basketikun/chatgpt2api/internal/upstream"
+	"github.com/WangXingFan/chatimage/internal/config"
+	"github.com/WangXingFan/chatimage/internal/repository"
+	chatgpt "github.com/WangXingFan/chatimage/internal/upstream"
 )
 
 type CatalogService struct {

@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/basketikun/chatgpt2api/internal/config"
-	"github.com/basketikun/chatgpt2api/internal/repository"
+	"github.com/WangXingFan/chatimage/internal/config"
+	"github.com/WangXingFan/chatimage/internal/repository"
 )
 
 func makeTestPNG(t *testing.T) []byte {

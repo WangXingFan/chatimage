@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"testing"
 
-	chatgpt "github.com/basketikun/chatgpt2api/internal/upstream"
+	chatgpt "github.com/WangXingFan/chatimage/internal/upstream"
 )
 
 func TestNewImageErrorPrepareRejection(t *testing.T) {

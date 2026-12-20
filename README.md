@@ -82,7 +82,9 @@ go run .
 
 - 支持 CloudflareTempMail、CloudMailGen、MoEmail、Inbucket、DuckMail、GptMail、TempMail.lol、YYDSMail、DuckDuckGo 转发、Outlook / Hotmail
 - 管理员可配置邮箱服务、接入收件箱、查看邮件和复制验证码；支持自动收信，Outlook 支持 Graph / IMAP
+- 可复用已启用的邮箱服务自动注册 ChatGPT 账号，支持注册数量、并发线程、实时日志与成功 / 失败统计，成功后自动写入号池
 - 使用方法见 [docs/mail.md](docs/mail.md)
+- 自动注册流程与管理 API 见 [docs/register.md](docs/register.md)
 
 ## 效果展示
 

@@ -10,7 +10,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/basketikun/chatgpt2api/internal/config"
+	"github.com/WangXingFan/chatimage/internal/config"
 	"github.com/google/uuid"
 )
 

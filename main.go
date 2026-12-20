@@ -11,10 +11,10 @@ import (
 	"time"
 	_ "time/tzdata"
 
-	"github.com/basketikun/chatgpt2api/internal/config"
-	"github.com/basketikun/chatgpt2api/internal/handler"
-	"github.com/basketikun/chatgpt2api/internal/repository"
-	"github.com/basketikun/chatgpt2api/internal/service"
+	"github.com/WangXingFan/chatimage/internal/config"
+	"github.com/WangXingFan/chatimage/internal/handler"
+	"github.com/WangXingFan/chatimage/internal/repository"
+	"github.com/WangXingFan/chatimage/internal/service"
 	"github.com/gin-gonic/gin"
 )
 
@@ -61,7 +61,9 @@ func main() {
 	systemHandler.RegisterRoutes(admin)
 	handler.NewOAuthHandler(service.NewOAuthService(proxyService), accountService).RegisterRoutes(admin)
 	handler.NewSourceHandler(service.NewSourceService(repo, accountService, proxyService)).RegisterRoutes(admin)
-	handler.NewMailHandler(service.NewMailService(repo, proxyService)).RegisterRoutes(admin)
+	mailService := service.NewMailService(repo, proxyService)
+	handler.NewMailHandler(mailService).RegisterRoutes(admin)
+	handler.NewRegisterHandler(service.NewRegisterService(mailService, accountService, proxyService, "data/register.json")).RegisterRoutes(admin)
 	imageHandler.RegisterRoutes(admin)
 	handler.NewLogHandler(logService).RegisterRoutes(admin)
 	handler.NewOverviewHandler(service.NewOverviewService(repo)).RegisterRoutes(admin)

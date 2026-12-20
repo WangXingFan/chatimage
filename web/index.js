@@ -3060,6 +3060,133 @@ Alpine.data("mail", () => ({
   },
 }));
 
+/* ---------- 页面：register ---------- */
+Alpine.data("register", () => ({
+  providers: [], config: { provider_id: "", total: 10, threads: 3 }, saved: { provider_id: "", total: 10, threads: 3 },
+  register: { running: false, total: 10, threads: 3, stats: {}, logs: [] },
+  loading: true, busy: "", error: "", timer: null, request: null,
+  async init() {
+    try {
+      const [mail, state] = await Promise.all([api("/api/mail/providers"), api("/api/register")]);
+      this.providers = (mail.providers || []).filter((item) => item.enabled);
+      this.register = state.register;
+      const selected = this.providers.some((item) => item.id === state.register.provider_id);
+      this.config = {
+        provider_id: selected ? state.register.provider_id : (this.providers[0]?.id || ""),
+        total: state.register.total || 10,
+        threads: state.register.threads || 3,
+      };
+      this.saved = { ...this.config };
+    } catch (error) {
+      this.error = error.message;
+    } finally {
+      this.loading = false;
+    }
+    this.timer = setInterval(() => this.poll(), 2000);
+  },
+  destroy() { clearInterval(this.timer); this.request?.abort(); },
+  get stats() { return this.register.stats || {}; },
+  get logs() { return [...(this.register.logs || [])].reverse(); },
+  get dirty() {
+    return this.config.provider_id !== this.saved.provider_id || Number(this.config.total) !== this.saved.total || Number(this.config.threads) !== this.saved.threads;
+  },
+  levelClass(level) { return level === "error" ? "text-danger" : level === "success" ? "text-success" : level === "warning" ? "text-warning" : ""; },
+  payload() { return { provider_id: this.config.provider_id, total: Number(this.config.total), threads: Number(this.config.threads) }; },
+  async poll() {
+    if (this.busy || this.loading) return;
+    this.request?.abort();
+    this.request = new AbortController();
+    try {
+      const { register } = await api("/api/register", { signal: this.request.signal });
+      this.register = register;
+      this.error = "";
+    } catch (error) {
+      if (error.name !== "AbortError") this.error = error.message;
+    }
+  },
+  async reload() {
+    if (this.loading) return;
+    this.loading = true;
+    this.request?.abort();
+    this.request = new AbortController();
+    try {
+      const [mail, state] = await Promise.all([api("/api/mail/providers"), api("/api/register", { signal: this.request.signal })]);
+      this.providers = (mail.providers || []).filter((item) => item.enabled);
+      this.register = state.register;
+      if (!this.providers.some((item) => item.id === this.config.provider_id)) {
+        const next = this.providers[0]?.id || "";
+        this.config.provider_id = next;
+        this.saved.provider_id = next;
+      }
+      this.error = "";
+    } catch (error) {
+      if (error.name === "AbortError") return;
+      this.error = error.message;
+      toast(error.message);
+    } finally { this.loading = false; }
+  },
+  async save() {
+    const body = this.payload();
+    this.request?.abort();
+    this.busy = "save";
+    this.error = "";
+    try {
+      const { register } = await api("/api/register", { method: "POST", body });
+      this.register = register;
+      this.saved = { ...body };
+      this.config = { ...body };
+      toast("注册配置已保存", "success");
+    } catch (error) {
+      this.error = error.message;
+      toast(error.message);
+    } finally { this.busy = ""; }
+  },
+  async start() {
+    const body = this.payload();
+    this.request?.abort();
+    this.busy = "start";
+    this.error = "";
+    try {
+      const saved = await api("/api/register", { method: "POST", body });
+      this.register = saved.register;
+      this.saved = { ...body };
+      this.config = { ...body };
+      const { register } = await api("/api/register/start", { method: "POST" });
+      this.register = register;
+      toast("注册任务已启动", "success");
+    } catch (error) {
+      this.error = error.message;
+      toast(error.message);
+    } finally { this.busy = ""; }
+  },
+  async stop() {
+    if (this.busy) return;
+    this.request?.abort();
+    this.busy = "stop";
+    this.error = "";
+    try {
+      const { register } = await api("/api/register/stop", { method: "POST" });
+      this.register = register;
+    } catch (error) {
+      this.error = error.message;
+      toast(error.message);
+    } finally { this.busy = ""; }
+  },
+  async reset() {
+    if (!await confirmDialog({ title: "清空注册记录？", text: "清空统计与运行日志，不影响已注册账号。", ok: "清空" })) return;
+    this.request?.abort();
+    this.busy = "reset";
+    this.error = "";
+    try {
+      const { register } = await api("/api/register/reset", { method: "POST" });
+      this.register = register;
+    } catch (error) {
+      this.error = error.message;
+      toast(error.message);
+    } finally { this.busy = ""; }
+  },
+}));
+
 /* ---------- 页面：settings ---------- */
 /** 左侧分组：保存时只提交有改动的分组字段，服务端按字段合并。 */
 const SETTING_TABS = [
@@ -3287,6 +3414,7 @@ const routes = {
   "/chat": { page: "chat" },
   "/accounts": { page: "accounts", role: ADMIN },
   "/mail": { page: "mail", role: ADMIN },
+  "/register": { page: "register", role: ADMIN },
   "/keys": { page: "keys", role: ADMIN },
   "/gallery": { page: "gallery", role: ADMIN },
   "/logs": { page: "logs", role: ADMIN },
@@ -3301,6 +3429,7 @@ const adminNav = [
   { path: "/overview", label: "概览", icon: "layout-dashboard" },
   { path: "/accounts", label: "号池", icon: "users-round" },
   { path: "/mail", label: "邮箱", icon: "inbox" },
+  { path: "/register", label: "自动注册", icon: "play" },
   { path: "/keys", label: "密钥", icon: "key-round" },
   { path: "/gallery", label: "图库", icon: "images" },
   { path: "/logs", label: "日志", icon: "scroll-text" },
@@ -3350,7 +3479,7 @@ Alpine.store("app", {
   async openReleases() {
     this.releasesOpen = true;
     this.checking = true;
-    const base = "https://raw.githubusercontent.com/basketikun/chatgpt2api/main";
+    const base = "https://raw.githubusercontent.com/WangXingFan/chatimage/main";
     const [version, changelog] = await Promise.all([fetch(`${base}/VERSION`).then((r) => r.text()), fetch(`${base}/CHANGELOG.md`).then((r) => r.text())]).finally(() => this.checking = false);
     this.latest = version.split("\n")[0];
     this.releases = parseChangelog(changelog);

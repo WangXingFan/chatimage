@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/basketikun/chatgpt2api/internal/repository"
+	"github.com/WangXingFan/chatimage/internal/repository"
 )
 
 func TestImportedAccountKeepsExistingFields(t *testing.T) {

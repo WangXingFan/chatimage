@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/basketikun/chatgpt2api/internal/repository"
-	"github.com/basketikun/chatgpt2api/internal/service"
-	chatgpt "github.com/basketikun/chatgpt2api/internal/upstream"
+	"github.com/WangXingFan/chatimage/internal/repository"
+	"github.com/WangXingFan/chatimage/internal/service"
+	chatgpt "github.com/WangXingFan/chatimage/internal/upstream"
 	"github.com/gin-gonic/gin"
 )
 

@@ -5,9 +5,9 @@ import (
 	"os"
 	"testing"
 
-	"github.com/basketikun/chatgpt2api/internal/upstream"
-	"github.com/basketikun/chatgpt2api/internal/config"
-	"github.com/basketikun/chatgpt2api/internal/service"
+	"github.com/WangXingFan/chatimage/internal/upstream"
+	"github.com/WangXingFan/chatimage/internal/config"
+	"github.com/WangXingFan/chatimage/internal/service"
 )
 
 func TestCodexAPIImageIntegration(t *testing.T) {
