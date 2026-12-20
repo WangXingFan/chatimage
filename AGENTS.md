@@ -24,3 +24,7 @@
 - 文案：只写标题、字段名与关键数值，说明收进提示气泡；用书面简短的业务语言；按钮写动作，表头写业务名称；失败时显示真实原因。
 - 脚本：请求统一 `api(path, { method, body })`（二进制 `api.blob`，流式 `api.stream`），页面里直接写路径；模板魔法方法 `$time`、`$short`、`$num`、`$bytes`、`$duration`、`$md`、`$copy`、`$go`；全局函数 `toast`、`confirmDialog`、`lightbox`、`copyText`、`markdown`、`saveBlob`、`readDataUrl`、`urlToFile`、`sleep`；图标 `<ui-icon name="...">`（见 `index.html` 开头的图标集）。
 - 自定义类名避开 daisyUI 已占用的名字（`stack`、`stat`、`chat`、`prose`），布局用 `vstack`、`row`、`grid`，指标卡用 `metric-*`，Markdown 正文用 `markdown`。
+
+## 上游同步
+
+- 从上游同步时，README 不保留赞助商、社区支持、Contributors、Star History 区块。
