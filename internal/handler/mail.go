@@ -1,0 +1,108 @@
+package handler
+
+import (
+	"errors"
+	"net/http"
+
+	"github.com/basketikun/chatgpt2api/internal/mailbox"
+	"github.com/basketikun/chatgpt2api/internal/repository"
+	"github.com/basketikun/chatgpt2api/internal/service"
+	"github.com/gin-gonic/gin"
+)
+
+type MailHandler struct{ service *service.MailService }
+
+func NewMailHandler(service *service.MailService) *MailHandler { return &MailHandler{service} }
+
+func (h *MailHandler) RegisterRoutes(router *gin.RouterGroup) {
+	router.GET("/mail/types", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"types": mailbox.Types}) })
+	router.GET("/mail/providers", h.providers)
+	router.POST("/mail/providers", h.saveProvider)
+	router.POST("/mail/providers/:id", h.saveProvider)
+	router.DELETE("/mail/providers/:id", h.deleteProvider)
+	router.GET("/mail/mailboxes", h.mailboxes)
+	router.POST("/mail/mailboxes", h.createMailbox)
+	router.DELETE("/mail/mailboxes/:id", h.deleteMailbox)
+	router.GET("/mail/mailboxes/:id/messages", h.messages)
+}
+
+func mailProviderResponse(item repository.MailProvider) gin.H {
+	values, secrets := map[string]string{}, map[string]bool{}
+	definition, _ := mailbox.Type(item.Type)
+	for _, field := range definition.Fields {
+		if mailbox.IsSecret(field) {
+			secrets[field.Key] = item.Config[field.Key] != ""
+		} else {
+			values[field.Key] = item.Config[field.Key]
+		}
+	}
+	return gin.H{"id": item.ID, "name": item.Name, "type": item.Type, "enabled": item.Enabled, "config": values, "secrets": secrets}
+}
+
+func mailResult(c *gin.Context, result any, err error) {
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, repository.ErrNotFound) {
+			status = http.StatusNotFound
+		}
+		writeError(c, status, err)
+		return
+	}
+	c.JSON(http.StatusOK, result)
+}
+
+func (h *MailHandler) providers(c *gin.Context) {
+	providers, err := h.service.Providers(c.Request.Context())
+	result := []gin.H{}
+	for _, item := range providers {
+		result = append(result, mailProviderResponse(item))
+	}
+	mailResult(c, gin.H{"providers": result}, err)
+}
+
+func (h *MailHandler) saveProvider(c *gin.Context) {
+	var body struct {
+		Name    string            `json:"name"`
+		Type    string            `json:"type" binding:"required"`
+		Enabled bool              `json:"enabled"`
+		Config  map[string]string `json:"config"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		mailResult(c, nil, err)
+		return
+	}
+	item, err := h.service.SaveProvider(c.Request.Context(), c.Param("id"), body.Name, body.Type, body.Enabled, body.Config)
+	mailResult(c, gin.H{"provider": mailProviderResponse(item)}, err)
+}
+
+func (h *MailHandler) deleteProvider(c *gin.Context) {
+	mailResult(c, gin.H{"success": true}, h.service.DeleteProvider(c.Request.Context(), c.Param("id")))
+}
+
+func (h *MailHandler) mailboxes(c *gin.Context) {
+	items, err := h.service.Mailboxes(c.Request.Context(), c.Query("provider_id"))
+	mailResult(c, gin.H{"mailboxes": items}, err)
+}
+
+func (h *MailHandler) createMailbox(c *gin.Context) {
+	var body struct {
+		ProviderID string `json:"provider_id" binding:"required"`
+		Username   string `json:"username"`
+		Address    string `json:"address"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		mailResult(c, nil, err)
+		return
+	}
+	item, err := h.service.CreateMailbox(c.Request.Context(), body.ProviderID, body.Username, body.Address)
+	mailResult(c, gin.H{"mailbox": item}, err)
+}
+
+func (h *MailHandler) deleteMailbox(c *gin.Context) {
+	mailResult(c, gin.H{"success": true}, h.service.DeleteMailbox(c.Request.Context(), c.Param("id")))
+}
+
+func (h *MailHandler) messages(c *gin.Context) {
+	items, err := h.service.Messages(c.Request.Context(), c.Param("id"))
+	mailResult(c, gin.H{"messages": items}, err)
+}

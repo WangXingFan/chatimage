@@ -2948,6 +2948,118 @@ Alpine.data("logs", () => {
   };
 });
 
+/* ---------- 页面：mail ---------- */
+Alpine.data("mail", () => ({
+  tab: "inboxes", providers: [], mailboxes: [], types: [], loading: true, query: "",
+  form: { open: false, id: "", name: "", type: "", enabled: true, config: {}, secrets: {}, saving: false },
+  inboxForm: { open: false, provider_id: "", username: "", address: "", mode: "new", saving: false },
+  viewer: { open: false, id: "", address: "", messages: [], loading: false, auto: false, error: "" },
+  timer: null, request: null,
+  async init() {
+    try {
+      this.types = (await api("/api/mail/types")).types;
+      await this.reload();
+      if (!this.providers.length) this.tab = "providers";
+    } catch (error) { toast(error.message); }
+    finally { this.loading = false; }
+    this.timer = setInterval(() => {
+      if (this.viewer.open && this.viewer.auto && !this.viewer.loading) this.fetchMessages();
+    }, 5000);
+  },
+  destroy() { clearInterval(this.timer); this.request?.abort(); },
+  typeLabel(kind) { return this.types.find((item) => item.type === kind)?.name || kind; },
+  providerName(id) { return this.providers.find((item) => item.id === id)?.name || "—"; },
+  get definition() { return this.types.find((item) => item.type === this.form.type); },
+  get enabledProviders() { return this.providers.filter((item) => item.enabled); },
+  get selectedProvider() { return this.providers.find((item) => item.id === this.inboxForm.provider_id); },
+  get existingAllowed() { return this.types.find((item) => item.type === this.selectedProvider?.type)?.existing; },
+  get filteredMailboxes() {
+    const query = this.query.trim().toLowerCase();
+    return this.mailboxes.filter((item) => `${item.address} ${this.providerName(item.provider_id)}`.toLowerCase().includes(query));
+  },
+  async reload() {
+    this.loading = true;
+    try {
+      const [providers, mailboxes] = await Promise.all([api("/api/mail/providers"), api("/api/mail/mailboxes")]);
+      this.providers = providers.providers;
+      this.mailboxes = mailboxes.mailboxes;
+    } catch (error) { toast(error.message); }
+    finally { this.loading = false; }
+  },
+  setType() {
+    this.form.config = Object.fromEntries((this.definition?.fields || []).map((field) => [field.key, field.default || ""]));
+    this.form.secrets = {};
+  },
+  editProvider(item) {
+    this.form = { open: true, id: item?.id || "", name: item?.name || "", type: item?.type || this.types[0]?.type || "", enabled: item?.enabled ?? true, config: {}, secrets: item?.secrets || {}, saving: false };
+    this.form.config = Object.fromEntries((this.definition?.fields || []).map((field) => [field.key, item?.config[field.key] ?? field.default ?? ""]));
+  },
+  async saveProvider() {
+    this.form.saving = true;
+    try {
+      const { id, name, type, enabled, config } = this.form;
+      await api(id ? `/api/mail/providers/${id}` : "/api/mail/providers", { method: "POST", body: { name, type, enabled, config: Object.fromEntries(Object.entries(config).map(([key, value]) => [key, String(value ?? "")])) } });
+      this.form.open = false;
+      this.form.config = {};
+      await this.reload();
+      toast("邮箱服务已保存", "success");
+    } catch (error) { toast(error.message); }
+    finally { this.form.saving = false; }
+  },
+  async deleteProvider(item) {
+    if (!await confirmDialog({ title: `删除「${item.name}」？`, text: "同时移除本地保存的邮箱与凭证。", ok: "删除" })) return;
+    try { await api(`/api/mail/providers/${item.id}`, { method: "DELETE" }); await this.reload(); }
+    catch (error) { toast(error.message); }
+  },
+  openInbox() {
+    this.inboxForm = { open: true, provider_id: this.enabledProviders[0]?.id || "", username: "", address: "", mode: "new", saving: false };
+  },
+  async createInbox() {
+    this.inboxForm.saving = true;
+    try {
+      const form = this.inboxForm;
+      const { mailbox } = await api("/api/mail/mailboxes", { method: "POST", body: { provider_id: form.provider_id, username: form.username, address: form.mode === "existing" || this.selectedProvider?.type === "outlook_token" ? form.address : "" } });
+      form.open = false;
+      this.tab = "inboxes";
+      await this.reload();
+      this.openMessages(mailbox);
+    } catch (error) { toast(error.message); }
+    finally { this.inboxForm.saving = false; }
+  },
+  async deleteInbox(item) {
+    if (!await confirmDialog({ title: "移除此邮箱？", text: item.address, ok: "移除" })) return;
+    try { await api(`/api/mail/mailboxes/${item.id}`, { method: "DELETE" }); await this.reload(); }
+    catch (error) { toast(error.message); }
+  },
+  openMessages(item) {
+    this.request?.abort();
+    this.viewer = { open: true, id: item.id, address: item.address, messages: [], loading: false, auto: false, error: "" };
+    this.fetchMessages();
+  },
+  closeMessages() { this.viewer.open = false; this.viewer.auto = false; this.request?.abort(); },
+  async fetchMessages() {
+    if (this.viewer.loading) return;
+    const id = this.viewer.id;
+    this.viewer.loading = true;
+    this.viewer.error = "";
+    this.request = new AbortController();
+    try {
+      const { messages } = await api(`/api/mail/mailboxes/${id}/messages`, { signal: this.request.signal });
+      if (this.viewer.id !== id) return;
+      this.viewer.messages = messages;
+      const inbox = this.mailboxes.find((item) => item.id === id);
+      if (inbox) inbox.last_error = "";
+    } catch (error) {
+      if (error.name === "AbortError" || this.viewer.id !== id) return;
+      this.viewer.error = error.message;
+      this.viewer.auto = false;
+      const inbox = this.mailboxes.find((item) => item.id === id);
+      if (inbox) inbox.last_error = error.message;
+      toast(error.message);
+    } finally { if (this.viewer.id === id) this.viewer.loading = false; }
+  },
+}));
+
 /* ---------- 页面：settings ---------- */
 /** 左侧分组：保存时只提交有改动的分组字段，服务端按字段合并。 */
 const SETTING_TABS = [
@@ -3174,6 +3286,7 @@ const routes = {
   "/overview": { page: "overview", role: ADMIN },
   "/chat": { page: "chat" },
   "/accounts": { page: "accounts", role: ADMIN },
+  "/mail": { page: "mail", role: ADMIN },
   "/keys": { page: "keys", role: ADMIN },
   "/gallery": { page: "gallery", role: ADMIN },
   "/logs": { page: "logs", role: ADMIN },
@@ -3187,6 +3300,7 @@ const adminNav = [
   { group: "管理" },
   { path: "/overview", label: "概览", icon: "layout-dashboard" },
   { path: "/accounts", label: "号池", icon: "users-round" },
+  { path: "/mail", label: "邮箱", icon: "inbox" },
   { path: "/keys", label: "密钥", icon: "key-round" },
   { path: "/gallery", label: "图库", icon: "images" },
   { path: "/logs", label: "日志", icon: "scroll-text" },

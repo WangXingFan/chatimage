@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.2.2 - 2026-12-20
+
++ [新增] 恢复 10 类邮箱服务接入，新增管理员邮箱管理页，支持创建或接入邮箱、收信、自动刷新及验证码复制；Outlook / Hotmail 支持 Graph / IMAP 与刷新凭证持久化。
++ [文档] 补充 chatimage 镜像的服务器部署、邮箱使用与备份升级教程。
+
 ## 2.2.1 - 2026-12-20
 
 + [安全] 修复 `image_url` 图片拉取器的 SSRF 保留网段漏判问题，显式拦截 `100.64.0.0/10`（RFC 6598 CGNAT）及其他 IANA 非公网特殊用途 IPv4/IPv6 地址段，并补充回归单测与 `SECURITY.md`（感谢 Liam Giannini (@Liam-G), webcracy.ch 报告）。

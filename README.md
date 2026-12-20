@@ -20,8 +20,9 @@
 ### Docker 运行
 
 ```bash
-git clone git@github.com:basketikun/chatgpt2api.git
-cd chatgpt2api
+git clone https://github.com/WangXingFan/chatimage.git
+cd chatimage
+cp config.example.yaml config.yaml
 docker compose up -d
 ```
 
@@ -39,7 +40,7 @@ go run .
 
 前端位于 `web/`，无需构建，服务启动后直接访问。
 
-部署与升级见 [docs/deployment.md](docs/deployment.md)。
+服务器部署与邮箱使用见 [docs/server-deployment.md](docs/server-deployment.md)，代理部署与升级见 [docs/deployment.md](docs/deployment.md)。
 
 ## 功能
 
@@ -76,6 +77,12 @@ go run .
 - 支持搜索、筛选、批量刷新、导出、手动编辑和清理账号
 - 支持四种导入方式：本地 CPA JSON 文件导入、远程 CPA 服务器导入、`sub2api` 服务器导入、`access_token` 导入
 - 支持在设置页配置 `sub2api` 服务器，筛选并批量导入其中的 OpenAI OAuth 账号
+
+### 邮箱接入
+
+- 支持 CloudflareTempMail、CloudMailGen、MoEmail、Inbucket、DuckMail、GptMail、TempMail.lol、YYDSMail、DuckDuckGo 转发、Outlook / Hotmail
+- 管理员可配置邮箱服务、接入收件箱、查看邮件和复制验证码；支持自动收信，Outlook 支持 Graph / IMAP
+- 使用方法见 [docs/mail.md](docs/mail.md)
 
 ## 效果展示
 

@@ -1,10 +1,12 @@
 # Docker 部署
 
+首次在服务器部署及配置邮箱，见 [服务器部署与邮箱使用](server-deployment.md)。
+
 ## 部署
 
 ```bash
-git clone git@github.com:basketikun/chatgpt2api.git
-cd chatgpt2api
+git clone https://github.com/WangXingFan/chatimage.git
+cd chatimage
 cp config.example.yaml config.yaml
 ```
 

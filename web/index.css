@@ -404,6 +404,7 @@ ui-icon.icon-lg {
 .num { font-variant-numeric: tabular-nums; }
 .nowrap { white-space: nowrap; }
 .pre-wrap { white-space: pre-wrap; }
+.mail-message { overflow-wrap: anywhere; }
 .break-all { word-break: break-all; }
 
 .truncate {
