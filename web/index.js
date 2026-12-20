@@ -2970,7 +2970,7 @@ Alpine.data("settings", () => ({
   onOff: [[true, "开启"], [false, "关闭"]],
   thinking: [["auto", "自动"], ["standard", "标准"], ["extended", "扩展"], ["max", "最大"]],
   storageModes: [["local", "仅本机"], ["webdav", "仅 WebDAV"], ["both", "本机和 WebDAV"]],
-  egressModes: [["direct", "直连"], ["single_proxy", "单代理 / WARP"]],
+  egressModes: [["direct", "直连"], ["single_proxy", "单代理 / WARP"], ["resin", "Resin 随机池"]],
   clearanceModes: [["none", "不启用"], ["manual", "手动 Cookie"], ["flaresolverr", "FlareSolverr"]],
   imageNumbers: [
     { key: "image_retention_days", label: "图片保存时长", desc: "超过该天数的本机、WebDAV 及上传参考图会自动清理。", unit: "天" },

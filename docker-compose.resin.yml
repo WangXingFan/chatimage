@@ -1,0 +1,21 @@
+services:
+  resin:
+    image: ghcr.io/resinat/resin:latest
+    container_name: chatgpt2api-resin
+    restart: unless-stopped
+    environment:
+      RESIN_ADMIN_TOKEN: ${RESIN_ADMIN_TOKEN:-resin-admin}
+      RESIN_PROXY_TOKEN: ${RESIN_PROXY_TOKEN:-resin-proxy}
+      RESIN_LISTEN_ADDRESS: 0.0.0.0
+      RESIN_PORT: 2260
+    ports:
+      - "127.0.0.1:2260:2260"
+    volumes:
+      - ./data/resin/cache:/var/cache/resin
+      - ./data/resin/state:/var/lib/resin
+      - ./data/resin/log:/var/log/resin
+
+  app:
+    depends_on:
+      resin:
+        condition: service_started

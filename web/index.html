@@ -1653,21 +1653,21 @@
             <div x-show="tab === 'clearance'">
               <div role="alert" class="alert alert-soft alert-warning settings-alert">
                 <ui-icon name="triangle-alert"></ui-icon>
-                <span>使用前需先启动 flaresolverr、privoxy、warp-proxy 容器。代理优先级：账号代理 &gt; 清障代理 &gt; 显式代理 &gt; 全局代理。</span>
+                <span>WARP 部署需启动 flaresolverr、privoxy、warp-proxy 容器，Resin 部署需启动 resin 容器。代理优先级：账号代理 &gt; 清障代理 &gt; 显式代理 &gt; 全局代理。</span>
               </div>
               <div class="setting-row">
                 <div class="setting-text"><div class="setting-name">启用清障</div><p class="setting-desc">请求被 Cloudflare 拦截时获取通行凭证后重试。</p></div>
                 <div class="tabs tabs-box tabs-sm segmented"><template x-for="[value, label] in onOff"><button type="button" class="tab" :class="{ 'tab-active': config.proxy_runtime.enabled === value }" @click="config.proxy_runtime.enabled = value" x-text="label"></button></template></div>
               </div>
               <div class="setting-row">
-                <div class="setting-text"><div class="setting-name">出站方式</div><p class="setting-desc">使用 WARP 部署时选择单代理 / WARP。</p></div>
+                <div class="setting-text"><div class="setting-name">出站方式</div><p class="setting-desc">单代理固定出口；Resin 随机池为每个上游请求随机选择节点。</p></div>
                 <div class="tabs tabs-box tabs-sm segmented"><template x-for="[value, label] in egressModes"><button type="button" class="tab" :class="{ 'tab-active': config.proxy_runtime.egress_mode === value }" :disabled="!config.proxy_runtime.enabled" @click="config.proxy_runtime.egress_mode = value" x-text="label"></button></template></div>
               </div>
               <div class="setting-row">
-                <div class="setting-text"><div class="setting-name">清障代理地址</div><p class="setting-desc">支持 http、https、socks5；带认证可写成 协议://账号:密码@主机:端口。</p></div>
+                <div class="setting-text"><div class="setting-name">清障代理地址</div><p class="setting-desc">支持 http、https、socks5；Resin 随机池填 http://Default:令牌@resin:2260。</p></div>
                 <div class="vstack vstack-xs">
                   <div class="input-group">
-                    <input class="input input-sm" x-model="config.proxy_runtime.proxy_url" :disabled="!config.proxy_runtime.enabled || config.proxy_runtime.egress_mode !== 'single_proxy'" placeholder="http://privoxy:8118">
+                    <input class="input input-sm" x-model="config.proxy_runtime.proxy_url" :disabled="!config.proxy_runtime.enabled || !['single_proxy', 'resin'].includes(config.proxy_runtime.egress_mode)" placeholder="http://privoxy:8118">
                     <button type="button" class="btn btn-sm" :disabled="busy || !config.proxy_runtime.enabled" @click="testRuntimeProxy()"><span class="loading loading-spinner loading-xs" x-show="busy === 'test-runtime'"></span>测试</button>
                   </div>
                   <span class="text-xs" :class="results.runtime?.ok ? 'text-success' : 'text-danger'" x-show="results.runtime" x-text="results.runtime?.text"></span>
@@ -1675,7 +1675,7 @@
               </div>
               <div class="setting-row">
                 <div class="setting-text"><div class="setting-name">资源代理地址</div><p class="setting-desc">下载图片等资源时使用的代理；不填写时使用清障代理。</p></div>
-                <input class="input input-sm" x-model="config.proxy_runtime.resource_proxy_url" :disabled="!config.proxy_runtime.enabled || config.proxy_runtime.egress_mode !== 'single_proxy'">
+                <input class="input input-sm" x-model="config.proxy_runtime.resource_proxy_url" :disabled="!config.proxy_runtime.enabled || !['single_proxy', 'resin'].includes(config.proxy_runtime.egress_mode)">
               </div>
               <div class="setting-row">
                 <div class="setting-text"><div class="setting-name">凭证获取方式</div><p class="setting-desc">手动填写 Cookie，或通过 FlareSolverr 自动获取。</p></div>

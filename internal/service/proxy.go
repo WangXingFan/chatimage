@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net"
@@ -40,16 +42,24 @@ func NewProxyService(config *config.Config) *ProxyService {
 }
 
 func (s *ProxyService) Client(accountProxy string, resource bool, upstream bool) *http.Client {
-	proxyURL, _ := s.proxy(accountProxy, resource, upstream)
+	proxyURL, source := s.proxy(accountProxy, resource, upstream)
+	resinRandom := s.resinRandom(source)
 	s.clientMu.Lock()
 	defer s.clientMu.Unlock()
-	if client := s.clients[proxyURL]; client != nil {
+	cacheKey := proxyURL
+	if resinRandom {
+		cacheKey = "resin|" + proxyURL
+	}
+	if client := s.clients[cacheKey]; client != nil {
 		return client
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	if proxyURL != "" {
 		parsed, err := url.Parse(normalizeProxyURL(proxyURL))
-		if err == nil && (parsed.Scheme == "socks5" || parsed.Scheme == "socks5h") {
+		if err == nil && resinRandom {
+			transport.Proxy = func(*http.Request) (*url.URL, error) { return randomResinProxyURL(parsed), nil }
+			transport.DisableKeepAlives = true
+		} else if err == nil && (parsed.Scheme == "socks5" || parsed.Scheme == "socks5h") {
 			var auth *netproxy.Auth
 			if parsed.User != nil {
 				password, _ := parsed.User.Password()
@@ -65,15 +75,20 @@ func (s *ProxyService) Client(accountProxy string, resource bool, upstream bool)
 		}
 	}
 	client := &http.Client{Transport: transport, Timeout: 300 * time.Second}
-	s.clients[proxyURL] = client
+	s.clients[cacheKey] = client
 	return client
 }
 
 func (s *ProxyService) TLSClient(accountProxy string, resource bool, timeoutSeconds ...int) (tls_client.HttpClient, error) {
-	proxyURL, _ := s.proxy(accountProxy, resource, true)
+	proxyURL, source := s.proxy(accountProxy, resource, true)
 	timeout := 300
 	if len(timeoutSeconds) > 0 {
 		timeout = timeoutSeconds[0]
+	}
+	if s.resinRandom(source) {
+		if parsed, err := url.Parse(normalizeProxyURL(proxyURL)); err == nil {
+			return newTLSClient(randomResinProxyURL(parsed).String(), timeout, true)
+		}
 	}
 	key := proxyURL + "|" + strconv.Itoa(timeout)
 	s.clientMu.Lock()
@@ -81,15 +96,23 @@ func (s *ProxyService) TLSClient(accountProxy string, resource bool, timeoutSeco
 	if client := s.tlsClient[key]; client != nil {
 		return client, nil
 	}
-	options := []tls_client.HttpClientOption{tls_client.WithTimeoutSeconds(timeout), tls_client.WithClientProfile(profiles.Chrome_146), tls_client.WithRandomTLSExtensionOrder()}
-	if proxyURL != "" {
-		options = append(options, tls_client.WithProxyUrl(normalizeProxyURL(proxyURL)))
-	}
-	client, err := tls_client.NewHttpClient(tls_client.NewNoopLogger(), options...)
+	client, err := newTLSClient(proxyURL, timeout, false)
 	if err == nil {
 		s.tlsClient[key] = client
 	}
 	return client, err
+}
+
+func newTLSClient(proxyURL string, timeout int, ephemeral bool) (tls_client.HttpClient, error) {
+	options := []tls_client.HttpClientOption{tls_client.WithTimeoutSeconds(timeout), tls_client.WithClientProfile(profiles.Chrome_146), tls_client.WithRandomTLSExtensionOrder()}
+	if ephemeral {
+		idle := 3 * time.Second
+		options = append(options, tls_client.WithTransportOptions(&tls_client.TransportOptions{IdleConnTimeout: &idle}))
+	}
+	if proxyURL != "" {
+		options = append(options, tls_client.WithProxyUrl(normalizeProxyURL(proxyURL)))
+	}
+	return tls_client.NewHttpClient(tls_client.NewNoopLogger(), options...)
 }
 
 func (s *ProxyService) UpstreamClearance(ctx context.Context, targetURL string) (string, map[string]string) {
@@ -185,10 +208,12 @@ func (s *ProxyService) Status() map[string]any {
 func (s *ProxyService) Test(ctx context.Context, proxyURL string) map[string]any {
 	started := time.Now()
 	proxySource := "input"
+	clientProxy := proxyURL
 	if proxyURL == "" {
 		proxyURL, proxySource = s.proxy("", false, true)
+		clientProxy = ""
 	}
-	client, err := s.TLSClient(proxyURL, false)
+	client, err := s.TLSClient(clientProxy, false)
 	if err != nil {
 		return map[string]any{"ok": false, "status": 0, "latency_ms": time.Since(started).Milliseconds(), "error": redactProxyCredentials(err.Error()), "proxy_source": proxySource, "has_proxy": proxyURL != ""}
 	}
@@ -209,7 +234,7 @@ func (s *ProxyService) proxy(accountProxy string, resource bool, upstream bool) 
 	if accountProxy != "" {
 		return normalizeProxyURL(accountProxy), "account"
 	}
-	if upstream && s.config.ProxyRuntime.Enabled && s.config.ProxyRuntime.EgressMode == "single_proxy" {
+	if upstream && s.config.ProxyRuntime.Enabled && (s.config.ProxyRuntime.EgressMode == "single_proxy" || s.config.ProxyRuntime.EgressMode == "resin") {
 		if resource && s.config.ProxyRuntime.ResourceProxyURL != "" {
 			return normalizeProxyURL(s.config.ProxyRuntime.ResourceProxyURL), "runtime_resource"
 		}
@@ -221,6 +246,29 @@ func (s *ProxyService) proxy(accountProxy string, resource bool, upstream bool) 
 		return normalizeProxyURL(s.config.Proxy), "global"
 	}
 	return "", "direct"
+}
+
+func (s *ProxyService) resinRandom(source string) bool {
+	return s.config.ProxyRuntime.EgressMode == "resin" && source == "runtime"
+}
+
+// randomResinProxyURL 给 Resin 正向代理地址附加一次性身份，让 Resin 为本次请求随机挑选一个节点。
+func randomResinProxyURL(base *url.URL) *url.URL {
+	next := *base
+	platform, password := "Default", ""
+	if base.User != nil {
+		password, _ = base.User.Password()
+		if name := base.User.Username(); name != "" {
+			platform = name
+			if i := strings.IndexByte(platform, '.'); i > 0 {
+				platform = platform[:i]
+			}
+		}
+	}
+	nonce := make([]byte, 8)
+	_, _ = rand.Read(nonce)
+	next.User = url.UserPassword(platform+".r"+hex.EncodeToString(nonce), password)
+	return &next
 }
 
 var proxyCredentials = regexp.MustCompile(`(?i)((?:https?|socks5h?|socks)://)[^\s/@:]+:[^\s/@]+@`)

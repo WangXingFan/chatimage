@@ -36,9 +36,9 @@ account:
 proxy_runtime:
   # 是否启用代理运行时能力
   enabled: false
-  # 代理调度模式，当前支持 single_proxy
+  # 代理调度模式：single_proxy（单代理 / WARP）或 resin（Resin 随机节点池）
   egress_mode: single_proxy
-  # 默认透传代理地址
+  # 默认透传代理地址；Resin 随机池填 http://Default:代理令牌@resin:2260
   proxy_url: http://privoxy:8118
   # 用于图片/脚本等资源请求的专用代理地址
   resource_proxy_url: ""

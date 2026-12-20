@@ -17,6 +17,8 @@ cp config.example.yaml config.yaml
 | `docker-compose.local.yml` | 本地构建 | 不带 | 8000 |
 | `docker-compose.local.warp.yml` | 本地构建 | 带 | 8000 |
 
+`docker-compose.resin.yml` 是叠加编排，不带端口，只追加 Resin 代理池，配合上面任意一个文件使用。
+
 ```bash
 docker compose up -d
 ```
@@ -42,6 +44,29 @@ docker compose up -d
 使用时把 `config.yaml` 的 `proxy_runtime.enabled` 设为 `true`，也可在后台设置页保存和测试。
 
 只有上游 OpenAI / ChatGPT 请求走稳定代理，账号邮箱、CPA 等辅助链路不受影响。代理优先级：账号自身代理 > 稳定代理 > `config.yaml` 的全局 `proxy`。
+
+## Resin 随机节点池
+
+用叠加编排在主服务之外启动 `resin` 容器（Resin 代理池网关，可直接导入 Clash YAML / sing-box / URI 行等订阅）：
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.resin.yml up -d
+```
+
+本地构建改用 `-f docker-compose.local.yml -f docker-compose.resin.yml`。
+
+1. 在 `.env` 设置 `RESIN_ADMIN_TOKEN`（Resin 面板登录密码）和 `RESIN_PROXY_TOKEN`（代理认证令牌）。
+2. 打开 `http://127.0.0.1:2260`，用 `RESIN_ADMIN_TOKEN` 登录，在「订阅」里粘贴 Clash YAML 订阅地址（`?format=clash`），等节点池刷新完成。
+3. 在 `config.yaml` 配置，或在后台「设置 → FlareSolverr」选择「Resin 随机池」并测试：
+
+```yaml
+proxy_runtime:
+  enabled: true
+  egress_mode: resin
+  proxy_url: http://Default:resin-proxy@resin:2260
+```
+
+`proxy_url` 用户名填 Resin 的 Platform（默认 `Default`），密码填 `RESIN_PROXY_TOKEN`。Resin 模式下每个上游请求都会附带一次性身份（`Platform.r<随机>`）由 Resin 随机挑节点，重试和下一次请求都会换出口 IP；账号单独配置了代理时仍优先用账号代理。
 
 ## 升级
 
