@@ -36,11 +36,11 @@ account:
 proxy_runtime:
   # 是否启用代理运行时能力
   enabled: false
-  # 代理调度模式：single_proxy（单代理 / WARP）或 resin（Resin 随机节点池）
+  # 代理调度模式：single_proxy（单代理 / WARP）或 resin（Resin 按账号分配出口 IP）
   egress_mode: single_proxy
-  # 默认透传代理地址；Resin 随机池填 http://Default:代理令牌@resin:2260
+  # Resin 示例 http://Default:代理令牌@resin:2260，账号标识由服务自动添加
   proxy_url: http://privoxy:8118
-  # 用于图片/脚本等资源请求的专用代理地址
+  # 图片等资源的专用代理地址，留空沿用账号的出口 IP
   resource_proxy_url: ""
   # 稳定代理配置
   clearance:

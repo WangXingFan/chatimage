@@ -2954,7 +2954,7 @@ Alpine.data("mail", () => ({
   form: { open: false, id: "", name: "", type: "", enabled: true, config: {}, secrets: {}, saving: false },
   inboxForm: { open: false, provider_id: "", username: "", address: "", mode: "new", saving: false },
   viewer: { open: false, id: "", address: "", messages: [], loading: false, auto: false, error: "" },
-  timer: null, request: null,
+  selected: [], removing: false, timer: null, request: null,
   async init() {
     try {
       this.types = (await api("/api/mail/types")).types;
@@ -2977,12 +2977,21 @@ Alpine.data("mail", () => ({
     const query = this.query.trim().toLowerCase();
     return this.mailboxes.filter((item) => `${item.address} ${this.providerName(item.provider_id)}`.toLowerCase().includes(query));
   },
+  get allSelected() {
+    return this.filteredMailboxes.length > 0 && this.filteredMailboxes.every((item) => this.selected.includes(item.id));
+  },
+  toggleAll(event) {
+    const ids = this.filteredMailboxes.map((item) => item.id);
+    this.selected = event.target.checked ? [...new Set([...this.selected, ...ids])] : this.selected.filter((id) => !ids.includes(id));
+  },
   async reload() {
     this.loading = true;
     try {
       const [providers, mailboxes] = await Promise.all([api("/api/mail/providers"), api("/api/mail/mailboxes")]);
       this.providers = providers.providers;
       this.mailboxes = mailboxes.mailboxes;
+      this.selected = this.selected.filter((id) => this.mailboxes.some((item) => item.id === id));
+      if (this.viewer.open && !this.mailboxes.some((item) => item.id === this.viewer.id)) this.closeMessages();
     } catch (error) { toast(error.message); }
     finally { this.loading = false; }
   },
@@ -3028,8 +3037,24 @@ Alpine.data("mail", () => ({
   },
   async deleteInbox(item) {
     if (!await confirmDialog({ title: "移除此邮箱？", text: item.address, ok: "移除" })) return;
-    try { await api(`/api/mail/mailboxes/${item.id}`, { method: "DELETE" }); await this.reload(); }
-    catch (error) { toast(error.message); }
+    await this.removeInboxes([item.id]);
+  },
+  async deleteSelected() {
+    const ids = [...this.selected];
+    if (!ids.length) return;
+    if (!await confirmDialog({ title: `移除所选 ${ids.length} 个邮箱？`, text: "同时移除本地保存的收件凭证。", ok: "移除" })) return;
+    await this.removeInboxes(ids);
+  },
+  async removeInboxes(ids) {
+    if (this.removing || !ids.length) return;
+    this.removing = true;
+    try {
+      const { removed } = await api("/api/mail/mailboxes", { method: "DELETE", body: { ids } });
+      if (this.viewer.open && ids.includes(this.viewer.id)) this.closeMessages();
+      await this.reload();
+      toast(`已移除 ${removed} 个邮箱`, "success");
+    } catch (error) { toast(error.message); }
+    finally { this.removing = false; }
   },
   openMessages(item) {
     this.request?.abort();
@@ -3062,8 +3087,8 @@ Alpine.data("mail", () => ({
 
 /* ---------- 页面：register ---------- */
 Alpine.data("register", () => ({
-  providers: [], config: { provider_id: "", total: 10, threads: 3 }, saved: { provider_id: "", total: 10, threads: 3 },
-  register: { running: false, total: 10, threads: 3, stats: {}, logs: [] },
+  providers: [], config: { provider_id: "", total: 10, threads: 3, interval_secs: 0 }, saved: { provider_id: "", total: 10, threads: 3, interval_secs: 0 },
+  register: { running: false, total: 10, threads: 3, interval_secs: 0, stats: {}, logs: [] },
   loading: true, busy: "", error: "", timer: null, request: null,
   async init() {
     try {
@@ -3075,6 +3100,7 @@ Alpine.data("register", () => ({
         provider_id: selected ? state.register.provider_id : (this.providers[0]?.id || ""),
         total: state.register.total || 10,
         threads: state.register.threads || 3,
+        interval_secs: state.register.interval_secs || 0,
       };
       this.saved = { ...this.config };
     } catch (error) {
@@ -3088,10 +3114,10 @@ Alpine.data("register", () => ({
   get stats() { return this.register.stats || {}; },
   get logs() { return [...(this.register.logs || [])].reverse(); },
   get dirty() {
-    return this.config.provider_id !== this.saved.provider_id || Number(this.config.total) !== this.saved.total || Number(this.config.threads) !== this.saved.threads;
+    return this.config.provider_id !== this.saved.provider_id || Number(this.config.total) !== this.saved.total || Number(this.config.threads) !== this.saved.threads || Number(this.config.interval_secs) !== this.saved.interval_secs;
   },
   levelClass(level) { return level === "error" ? "text-danger" : level === "success" ? "text-success" : level === "warning" ? "text-warning" : ""; },
-  payload() { return { provider_id: this.config.provider_id, total: Number(this.config.total), threads: Number(this.config.threads) }; },
+  payload() { return { provider_id: this.config.provider_id, total: Number(this.config.total), threads: Number(this.config.threads), interval_secs: Math.trunc(Number(this.config.interval_secs) || 0) }; },
   async poll() {
     if (this.busy || this.loading) return;
     this.request?.abort();
@@ -3195,7 +3221,7 @@ const SETTING_TABS = [
   { key: "image", label: "图片生成", fields: ["base_url", "image_retention_days", "image_poll_timeout_secs", "image_account_concurrency", "image_account_retries", "image_account_daily_limit", "remove_conversation_after_result"] },
   { key: "storage", label: "图片存储", fields: ["image_storage"] },
   { key: "proxy", label: "网络代理", fields: ["proxy"] },
-  { key: "clearance", label: "FlareSolverr", fields: ["proxy_runtime"] },
+  { key: "clearance", label: "代理与清障", fields: ["proxy_runtime"] },
 ];
 
 Alpine.data("settings", () => ({
@@ -3209,7 +3235,7 @@ Alpine.data("settings", () => ({
   onOff: [[true, "开启"], [false, "关闭"]],
   thinking: [["auto", "自动"], ["standard", "标准"], ["extended", "扩展"], ["max", "最大"]],
   storageModes: [["local", "仅本机"], ["webdav", "仅 WebDAV"], ["both", "本机和 WebDAV"]],
-  egressModes: [["direct", "直连"], ["single_proxy", "单代理 / WARP"], ["resin", "Resin 随机池"]],
+  egressModes: [["direct", "直连"], ["single_proxy", "单代理 / WARP"], ["resin", "Resin 按账号分配"]],
   clearanceModes: [["none", "不启用"], ["manual", "手动 Cookie"], ["flaresolverr", "FlareSolverr"]],
   imageNumbers: [
     { key: "image_retention_days", label: "图片保存时长", desc: "超过该天数的本机、WebDAV 及上传参考图会自动清理。", unit: "天" },

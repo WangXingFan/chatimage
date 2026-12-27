@@ -127,7 +127,7 @@ func (s *AIService) Text(ctx context.Context, modelName string, messages []map[s
 		}
 		callLog.Update(map[string]any{"account_email": email})
 		callLog.Add("已选择上游账号", map[string]any{"account_email": email})
-		client := chatgpt.NewOpenAIBackendAPI(token, account.Proxy, s.proxy, s.config).WithAccountID(account.AccountID)
+		client := s.accounts.newBackendAPI(account, token)
 		emitted := false
 		callLog.Add("开始准备上游请求", map[string]any{"model": backendModel, "thinking_effort": effort, "search": search})
 		raw, clean := "", ""
@@ -286,6 +286,7 @@ func (s *AIService) generateImage(ctx context.Context, request ImageRequest, cal
 
 	codex := lease.IsCodex && slices.Contains(callLog.identity.Routes, "codex")
 	email := lease.Email
+	proxy := s.proxy.forAccount(&email)
 	activeToken := lease.AccessToken
 	callLog.Update(map[string]any{"account_email": email})
 	callLog.Add("已选择上游账号", map[string]any{"account_email": email, "position": index})
@@ -299,12 +300,12 @@ func (s *AIService) generateImage(ctx context.Context, request ImageRequest, cal
 			encoded = append(encoded, base64.StdEncoding.EncodeToString(image))
 		}
 		callLog.Add("请求 Codex 图片生成", map[string]any{"position": index})
-		data, err = chatgpt.NewCodexAPI(activeToken, chatgpt.CodexBaseURL, lease.Proxy, s.proxy).WithAccountID(lease.AccountIDHeader).StartImageGen(ctx, request.Prompt, s.config.Image.CodexModel, s.config.Image.CodexImageModel, encoded, defaultString(request.Size, "2048x2048"), defaultString(request.Quality, "auto"))
+		data, err = chatgpt.NewCodexAPI(activeToken, chatgpt.CodexBaseURL, lease.Proxy, proxy).WithAccountID(lease.AccountIDHeader).StartImageGen(ctx, request.Prompt, s.config.Image.CodexModel, s.config.Image.CodexImageModel, encoded, defaultString(request.Size, "2048x2048"), defaultString(request.Quality, "auto"))
 		if err != nil && invalidTokenError(err) {
 			refreshed, authFailed, refreshErr := s.accounts.RefreshTokenAfter401(ctx, lease)
 			if refreshErr == nil && refreshed != "" && refreshed != activeToken {
 				activeToken = refreshed
-				data, err = chatgpt.NewCodexAPI(activeToken, chatgpt.CodexBaseURL, lease.Proxy, s.proxy).WithAccountID(lease.AccountIDHeader).StartImageGen(ctx, request.Prompt, s.config.Image.CodexModel, s.config.Image.CodexImageModel, encoded, defaultString(request.Size, "2048x2048"), defaultString(request.Quality, "auto"))
+				data, err = chatgpt.NewCodexAPI(activeToken, chatgpt.CodexBaseURL, lease.Proxy, proxy).WithAccountID(lease.AccountIDHeader).StartImageGen(ctx, request.Prompt, s.config.Image.CodexModel, s.config.Image.CodexImageModel, encoded, defaultString(request.Size, "2048x2048"), defaultString(request.Quality, "auto"))
 			} else if authFailed {
 				s.accounts.MarkInvalidIfTokenMatches(ctx, lease.AccountID, activeToken, err.Error())
 				imageErr := newImageError(err)
@@ -363,7 +364,7 @@ func (s *AIService) generateImage(ctx context.Context, request ImageRequest, cal
 			}
 			return msg
 		}
-		client := chatgpt.NewOpenAIBackendAPI(activeToken, lease.Proxy, s.proxy, s.config).WithAccountID(lease.AccountIDHeader)
+		client := chatgpt.NewOpenAIBackendAPI(activeToken, lease.Proxy, proxy, s.config).WithAccountID(lease.AccountIDHeader)
 		callLog.Add("请求上游对话", map[string]any{"position": index, "model": s.config.DefaultModel})
 		policyText := strings.Builder{}
 		conversationID, err = client.StartConversation(ctx, []map[string]any{buildMessage()}, s.config.DefaultModel, "", []string{"picture_v2"}, false, func(value string) error {
@@ -374,7 +375,7 @@ func (s *AIService) generateImage(ctx context.Context, request ImageRequest, cal
 			refreshed, authFailed, refreshErr := s.accounts.RefreshTokenAfter401(ctx, lease)
 			if refreshErr == nil && refreshed != "" && refreshed != activeToken {
 				activeToken = refreshed
-				client = chatgpt.NewOpenAIBackendAPI(activeToken, lease.Proxy, s.proxy, s.config).WithAccountID(lease.AccountIDHeader)
+				client = chatgpt.NewOpenAIBackendAPI(activeToken, lease.Proxy, proxy, s.config).WithAccountID(lease.AccountIDHeader)
 				policyText.Reset()
 				conversationID, err = client.StartConversation(ctx, []map[string]any{buildMessage()}, s.config.DefaultModel, "", []string{"picture_v2"}, false, func(value string) error {
 					policyText.WriteString(value)

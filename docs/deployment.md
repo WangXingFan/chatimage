@@ -47,7 +47,7 @@ docker compose up -d
 
 只有上游 OpenAI / ChatGPT 请求走稳定代理，账号邮箱、CPA 等辅助链路不受影响。代理优先级：账号自身代理 > 稳定代理 > `config.yaml` 的全局 `proxy`。
 
-## Resin 随机节点池
+## Resin 按账号分配出口 IP
 
 用叠加编排在主服务之外启动 `resin` 容器（Resin 代理池网关，可直接导入 Clash YAML / sing-box / URI 行等订阅）：
 
@@ -59,16 +59,23 @@ docker compose -f docker-compose.yml -f docker-compose.resin.yml up -d
 
 1. 在 `.env` 设置 `RESIN_ADMIN_TOKEN`（Resin 面板登录密码）和 `RESIN_PROXY_TOKEN`（代理认证令牌）。
 2. 打开 `http://127.0.0.1:2260`，用 `RESIN_ADMIN_TOKEN` 登录，在「订阅」里粘贴 Clash YAML 订阅地址（`?format=clash`），等节点池刷新完成。
-3. 在 `config.yaml` 配置，或在后台「设置 → FlareSolverr」选择「Resin 随机池」并测试：
+3. 在后台「设置 → 代理与清障」开启代理，选择「Resin 按账号分配」，填写上游代理地址并保存。也可直接修改 `config.yaml` 后重启主服务。
 
 ```yaml
 proxy_runtime:
   enabled: true
   egress_mode: resin
   proxy_url: http://Default:resin-proxy@resin:2260
+  resource_proxy_url: ""
+  clearance:
+    mode: none
 ```
 
-`proxy_url` 用户名填 Resin 的 Platform（默认 `Default`），密码填 `RESIN_PROXY_TOKEN`。Resin 模式下每个上游请求都会附带一次性身份（`Platform.r<随机>`）由 Resin 随机挑节点，重试和下一次请求都会换出口 IP；账号单独配置了代理时仍优先用账号代理。
+`proxy_url` 的用户名填 Resin 平台名（默认 `Default`），密码换成 `RESIN_PROXY_TOKEN` 的值。主服务在宿主机上运行时，将 `resin:2260` 换成 `127.0.0.1:2260`。只部署 Resin 时，将「凭证获取方式」设为「不启用」。
+
+已有账号和新账号在首次请求时自动获取租约，无需重新导入。服务用账号邮箱的摘要生成稳定标识，按 `平台名.账号标识` 连接 Resin。重试、刷新令牌和主服务重启后仍使用原标识。账号手动设置的代理优先，资源代理留空时图片上传和下载也沿用账号出口。
+
+在「账号详情 → 概况 → 账号代理」复制 Resin 账号标识，即可在 Resin 面板查询对应租约和出口 IP。叠加编排为新建的默认平台设置「偏好闲置 IP」（`PREFER_IDLE_IP`），已有平台可在面板中调整分配策略和租约时长。该策略不保证账号独占 IP。租约到期或原出口不可用时，Resin 可能分配新 IP。
 
 ## 升级
 

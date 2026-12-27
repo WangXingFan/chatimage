@@ -32,6 +32,7 @@ const (
 type oauthSession struct {
 	Verifier  string
 	State     string
+	Email     string
 	CreatedAt time.Time
 }
 type OAuthService struct {
@@ -55,7 +56,7 @@ func (s *OAuthService) Start(email string) map[string]string {
 		params.Set("login_hint", email)
 	}
 	s.mu.Lock()
-	s.sessions[id] = oauthSession{Verifier: verifier, State: state, CreatedAt: time.Now()}
+	s.sessions[id] = oauthSession{Verifier: verifier, State: state, Email: email, CreatedAt: time.Now()}
 	s.purge()
 	s.mu.Unlock()
 	return map[string]string{"session_id": id, "authorize_url": openAIAuthBase + "/api/accounts/authorize?" + params.Encode(), "expires_in": "600", "redirect_uri_prefix": openAIRedirectURI}
@@ -104,7 +105,7 @@ func (s *OAuthService) Finish(ctx context.Context, sessionID string, callback st
 	req.Header.Set("User-Agent", openAIUserAgent)
 	req.Header.Set("Origin", openAIPlatformBase)
 	req.Header.Set("Referer", openAIPlatformBase+"/")
-	response, err := s.proxy.Client("", false, false).Do(req)
+	response, err := s.proxy.oauthClient("", &session.Email).Do(req)
 	if err != nil {
 		return nil, err
 	}

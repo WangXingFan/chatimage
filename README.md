@@ -73,7 +73,7 @@ go run .
 - 定时检查限流账号并自动刷新
 - 支持密码重新登录恢复异常账号，刷新后可自动重登
 - 支持网页端配置全局 HTTP / HTTPS / SOCKS5 / SOCKS5H 代理
-- 支持 WARP / FlareSolverr 稳定代理运行时与 Resin 随机节点池
+- 支持 WARP / FlareSolverr 稳定代理，支持 [Resin 按账号分配出口 IP](docs/deployment.md#resin-按账号分配出口-ip)
 - 支持搜索、筛选、批量刷新、导出、手动编辑和清理账号
 - 支持四种导入方式：本地 CPA JSON 文件导入、远程 CPA 服务器导入、`sub2api` 服务器导入、`access_token` 导入
 - 支持在设置页配置 `sub2api` 服务器，筛选并批量导入其中的 OpenAI OAuth 账号
@@ -81,8 +81,8 @@ go run .
 ### 邮箱接入
 
 - 支持 CloudflareTempMail、CloudMailGen、MoEmail、Inbucket、DuckMail、GptMail、TempMail.lol、YYDSMail、DuckDuckGo 转发、Outlook / Hotmail
-- 管理员可配置邮箱服务、接入收件箱、查看邮件和复制验证码；支持自动收信，Outlook 支持 Graph / IMAP
-- 可复用已启用的邮箱服务自动注册 ChatGPT 账号，支持注册数量、并发线程、实时日志与成功 / 失败统计，成功后自动写入号池
+- 管理员可配置邮箱服务、接入收件箱、查看邮件和复制验证码；支持自动收信与收件箱批量移除，Outlook 支持 Graph / IMAP
+- 可复用已启用的邮箱服务自动注册 ChatGPT 账号，支持注册数量、并发线程、注册间隔、实时日志与成功 / 失败统计，成功后自动写入号池
 - 使用方法见 [docs/mail.md](docs/mail.md)
 - 自动注册流程与管理 API 见 [docs/register.md](docs/register.md)
 

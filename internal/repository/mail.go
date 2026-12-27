@@ -84,3 +84,11 @@ func (r *Repository) UpdateMailbox(ctx context.Context, item Mailbox) error {
 func (r *Repository) DeleteMailbox(ctx context.Context, id string) error {
 	return r.db.WithContext(ctx).Delete(&Mailbox{}, "id = ?", id).Error
 }
+
+func (r *Repository) DeleteMailboxes(ctx context.Context, ids []string) (int64, error) {
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	result := r.db.WithContext(ctx).Where("id IN ?", ids).Delete(&Mailbox{})
+	return result.RowsAffected, result.Error
+}

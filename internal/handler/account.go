@@ -40,10 +40,9 @@ func (h *AccountHandler) list(c *gin.Context) {
 		return
 	}
 	now := time.Now().UTC()
-	dailyLimit := h.service.DailyLimit()
 	responses := make([]AccountResponse, 0, len(items))
 	for _, item := range items {
-		responses = append(responses, toAccountResponse(item, dailyLimit, now))
+		responses = append(responses, h.toAccountResponse(item, now))
 	}
 	c.JSON(http.StatusOK, gin.H{"items": responses, "total": total, "page": page, "page_size": pageSize, "types": types})
 }
@@ -119,12 +118,11 @@ func (h *AccountHandler) update(c *gin.Context) {
 	}
 	items, _, _, err := h.service.List(c.Request.Context(), 1, 1000000, "", "", "")
 	now := time.Now().UTC()
-	dailyLimit := h.service.DailyLimit()
 	responses := make([]AccountResponse, 0, len(items))
 	for _, account := range items {
-		responses = append(responses, toAccountResponse(account, dailyLimit, now))
+		responses = append(responses, h.toAccountResponse(account, now))
 	}
-	writeResult(c, gin.H{"item": toAccountResponse(item, dailyLimit, now), "items": responses}, err)
+	writeResult(c, gin.H{"item": h.toAccountResponse(item, now), "items": responses}, err)
 }
 
 func (h *AccountHandler) refreshQuota(c *gin.Context) {
@@ -142,7 +140,7 @@ func (h *AccountHandler) refreshQuota(c *gin.Context) {
 		writeResult(c, nil, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"item": toAccountResponse(item, h.service.DailyLimit(), time.Now().UTC())})
+	c.JSON(http.StatusOK, gin.H{"item": h.toAccountResponse(item, time.Now().UTC())})
 }
 
 func (h *AccountHandler) clearCooldown(c *gin.Context) {
@@ -160,7 +158,7 @@ func (h *AccountHandler) clearCooldown(c *gin.Context) {
 		writeResult(c, nil, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"item": toAccountResponse(item, h.service.DailyLimit(), time.Now().UTC())})
+	c.JSON(http.StatusOK, gin.H{"item": h.toAccountResponse(item, time.Now().UTC())})
 }
 
 func (h *AccountHandler) queryMemory(c *gin.Context) {
@@ -180,7 +178,7 @@ func (h *AccountHandler) queryMemory(c *gin.Context) {
 	}
 	resp := gin.H{
 		"memory_enabled": settings.MemoryEnabled,
-		"item":           toAccountResponse(item, h.service.DailyLimit(), time.Now().UTC()),
+		"item":           h.toAccountResponse(item, time.Now().UTC()),
 	}
 	if settings.MemoryOptedOut != nil {
 		resp["memory_opted_out"] = *settings.MemoryOptedOut
@@ -209,7 +207,7 @@ func (h *AccountHandler) updateMemory(c *gin.Context) {
 	}
 	resp := gin.H{
 		"memory_enabled": settings.MemoryEnabled,
-		"item":           toAccountResponse(item, h.service.DailyLimit(), time.Now().UTC()),
+		"item":           h.toAccountResponse(item, time.Now().UTC()),
 	}
 	if settings.MemoryOptedOut != nil {
 		resp["memory_opted_out"] = *settings.MemoryOptedOut
@@ -234,7 +232,7 @@ func (h *AccountHandler) clearConversations(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"cleared": true,
-		"item":    toAccountResponse(item, h.service.DailyLimit(), time.Now().UTC()),
+		"item":    h.toAccountResponse(item, time.Now().UTC()),
 	})
 }
 
@@ -257,7 +255,8 @@ func unixToRFC3339Ptr(ts int64, nowUnix int64) *string {
 	return &s
 }
 
-func toAccountResponse(item repository.Account, dailyLimit int, now time.Time) AccountResponse {
+func (h *AccountHandler) toAccountResponse(item repository.Account, now time.Time) AccountResponse {
+	dailyLimit := h.service.DailyLimit()
 	effectiveStatus, cooldownKind := item.EffectiveStatus(dailyLimit, now)
 	nowUnix := now.Unix()
 	todayCount := item.TodayImageCount(now)
@@ -284,6 +283,7 @@ func toAccountResponse(item repository.Account, dailyLimit int, now time.Time) A
 			LastError:     item.LastError,
 			CreatedAt:     item.CreatedAt,
 		},
+		ResinAccount:        h.service.ResinAccount(item),
 		ImageInflight:       item.ImageInflight,
 		UploadInflight:      item.UploadInflight,
 		EffectiveStatus:     effectiveStatus,
@@ -334,6 +334,7 @@ type AccountRequest struct {
 // AccountResponse is the account representation returned by the API.
 type AccountResponse struct {
 	AccountRequest
+	ResinAccount        string  `json:"resin_account"`
 	ImageInflight       int     `json:"image_inflight"`
 	UploadInflight      int     `json:"upload_inflight"`
 	EffectiveStatus     string  `json:"effective_status"`

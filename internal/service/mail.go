@@ -170,3 +170,23 @@ func (s *MailService) Messages(ctx context.Context, id string) ([]mailbox.Messag
 func (s *MailService) DeleteMailbox(ctx context.Context, id string) error {
 	return s.repo.DeleteMailbox(ctx, id)
 }
+
+func (s *MailService) DeleteMailboxes(ctx context.Context, ids []string) (int64, error) {
+	cleaned := make([]string, 0, len(ids))
+	seen := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		cleaned = append(cleaned, id)
+	}
+	if len(cleaned) == 0 {
+		return 0, errors.New("请选择要移除的邮箱")
+	}
+	return s.repo.DeleteMailboxes(ctx, cleaned)
+}

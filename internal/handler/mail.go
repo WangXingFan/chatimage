@@ -22,6 +22,7 @@ func (h *MailHandler) RegisterRoutes(router *gin.RouterGroup) {
 	router.DELETE("/mail/providers/:id", h.deleteProvider)
 	router.GET("/mail/mailboxes", h.mailboxes)
 	router.POST("/mail/mailboxes", h.createMailbox)
+	router.DELETE("/mail/mailboxes", h.deleteMailboxes)
 	router.DELETE("/mail/mailboxes/:id", h.deleteMailbox)
 	router.GET("/mail/mailboxes/:id/messages", h.messages)
 }
@@ -100,6 +101,18 @@ func (h *MailHandler) createMailbox(c *gin.Context) {
 
 func (h *MailHandler) deleteMailbox(c *gin.Context) {
 	mailResult(c, gin.H{"success": true}, h.service.DeleteMailbox(c.Request.Context(), c.Param("id")))
+}
+
+func (h *MailHandler) deleteMailboxes(c *gin.Context) {
+	var body struct {
+		IDs []string `json:"ids"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		mailResult(c, nil, errors.New("请选择要移除的邮箱"))
+		return
+	}
+	removed, err := h.service.DeleteMailboxes(c.Request.Context(), body.IDs)
+	mailResult(c, gin.H{"removed": removed}, err)
 }
 
 func (h *MailHandler) messages(c *gin.Context) {

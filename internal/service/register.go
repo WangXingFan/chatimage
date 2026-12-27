@@ -33,6 +33,7 @@ const (
 	registerDefaultThreads = 3
 	registerMaxTotal       = 1000
 	registerMaxThreads     = 16
+	registerMaxInterval    = 86400
 	registerLogLimit       = 300
 	registerCodeTimeout    = 120 * time.Second
 	registerCodeInterval   = 2 * time.Second
@@ -41,9 +42,10 @@ const (
 )
 
 type RegisterConfig struct {
-	ProviderID string `json:"provider_id"`
-	Total      int    `json:"total"`
-	Threads    int    `json:"threads"`
+	ProviderID   string `json:"provider_id"`
+	Total        int    `json:"total"`
+	Threads      int    `json:"threads"`
+	IntervalSecs int    `json:"interval_secs"`
 }
 
 type RegisterLog struct {
@@ -66,12 +68,13 @@ type RegisterStats struct {
 }
 
 type RegisterSnapshot struct {
-	ProviderID string        `json:"provider_id"`
-	Total      int           `json:"total"`
-	Threads    int           `json:"threads"`
-	Running    bool          `json:"running"`
-	Stats      RegisterStats `json:"stats"`
-	Logs       []RegisterLog `json:"logs"`
+	ProviderID   string        `json:"provider_id"`
+	Total        int           `json:"total"`
+	Threads      int           `json:"threads"`
+	IntervalSecs int           `json:"interval_secs"`
+	Running      bool          `json:"running"`
+	Stats        RegisterStats `json:"stats"`
+	Logs         []RegisterLog `json:"logs"`
 }
 
 type registerEndpoints struct {
@@ -137,6 +140,12 @@ func normalizeStoredRegisterConfig(config RegisterConfig) RegisterConfig {
 	if config.Threads > registerMaxThreads {
 		config.Threads = registerMaxThreads
 	}
+	if config.IntervalSecs < 0 {
+		config.IntervalSecs = 0
+	}
+	if config.IntervalSecs > registerMaxInterval {
+		config.IntervalSecs = registerMaxInterval
+	}
 	return config
 }
 
@@ -154,12 +163,13 @@ func (s *RegisterService) snapshotLocked() RegisterSnapshot {
 		stats.ElapsedSeconds = roundRegisterDuration(time.Since(s.startedAt).Seconds())
 	}
 	return RegisterSnapshot{
-		ProviderID: s.cfg.ProviderID,
-		Total:      s.cfg.Total,
-		Threads:    s.cfg.Threads,
-		Running:    s.running,
-		Stats:      stats,
-		Logs:       logs,
+		ProviderID:   s.cfg.ProviderID,
+		Total:        s.cfg.Total,
+		Threads:      s.cfg.Threads,
+		IntervalSecs: s.cfg.IntervalSecs,
+		Running:      s.running,
+		Stats:        stats,
+		Logs:         logs,
 	}
 }
 
@@ -170,6 +180,9 @@ func (s *RegisterService) Update(config RegisterConfig) (RegisterSnapshot, error
 	}
 	if config.Threads < 1 || config.Threads > registerMaxThreads {
 		return s.Snapshot(), fmt.Errorf("并发线程需在 1 到 %d 之间", registerMaxThreads)
+	}
+	if config.IntervalSecs < 0 || config.IntervalSecs > registerMaxInterval {
+		return s.Snapshot(), fmt.Errorf("注册间隔需在 0 到 %d 秒之间", registerMaxInterval)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -241,7 +254,7 @@ func (s *RegisterService) Start() (RegisterSnapshot, error) {
 	s.startedAt = now
 	s.logs = []RegisterLog{}
 	s.stats = RegisterStats{Total: s.cfg.Total, StartedAt: now.Format(time.RFC3339), UpdatedAt: now.Format(time.RFC3339)}
-	s.appendLogLocked("info", fmt.Sprintf("注册任务启动，邮箱服务=%s，数量=%d，并发=%d", providerID, s.cfg.Total, s.cfg.Threads))
+	s.appendLogLocked("info", fmt.Sprintf("注册任务启动，邮箱服务=%s，数量=%d，并发=%d，间隔=%d秒", providerID, s.cfg.Total, s.cfg.Threads, s.cfg.IntervalSecs))
 	runConfig := s.cfg
 	snapshot := s.snapshotLocked()
 	go s.run(ctx, runConfig)
@@ -290,17 +303,29 @@ func (s *RegisterService) run(ctx context.Context, config RegisterConfig) {
 			}
 		}()
 	}
-	go func() {
-		defer close(jobs)
-		for index := 1; index <= config.Total; index++ {
+	go dispatchRegisterJobs(ctx, config.Total, time.Duration(config.IntervalSecs)*time.Second, jobs)
+	workers.Wait()
+}
+
+// dispatchRegisterJobs 按固定间隔派发注册任务；间隔为 0 时立即派发全部任务。
+func dispatchRegisterJobs(ctx context.Context, total int, interval time.Duration, jobs chan<- int) {
+	defer close(jobs)
+	for index := 1; index <= total; index++ {
+		if index > 1 && interval > 0 {
+			timer := time.NewTimer(interval)
 			select {
 			case <-ctx.Done():
+				timer.Stop()
 				return
-			case jobs <- index:
+			case <-timer.C:
 			}
 		}
-	}()
-	workers.Wait()
+		select {
+		case <-ctx.Done():
+			return
+		case jobs <- index:
+		}
+	}
 }
 
 func (s *RegisterService) runTask(ctx context.Context, index int, providerID string) {
@@ -474,13 +499,11 @@ func newRegisterTask(ctx context.Context, service *RegisterService, index int, e
 	if err != nil {
 		return nil, err
 	}
-	transport := http.DefaultTransport
-	if proxyClient := service.proxy.Client("", false, true); proxyClient != nil && proxyClient.Transport != nil {
-		transport = proxyClient.Transport
-	}
+	proxy := service.proxy.forAccount(&email)
+	transport := proxy.Client("", false, true).Transport
 	task := &registerTask{
 		service:      service,
-		proxy:        service.proxy,
+		proxy:        proxy,
 		client:       &http.Client{Transport: transport, Jar: jar, Timeout: 60 * time.Second},
 		jar:          jar,
 		index:        index,

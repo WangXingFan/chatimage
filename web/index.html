@@ -597,15 +597,21 @@
         </div>
         <div class="vstack" x-show="tab === 'inboxes'">
           <label class="input input-sm search" x-show="mailboxes.length"><ui-icon name="search" class="icon-sm"></ui-icon><input type="search" x-model="query" placeholder="搜索邮箱或服务"></label>
+          <div class="row row-wrap" x-show="selected.length">
+            <span class="text-muted num">已选 <span x-text="selected.length"></span> 项</span>
+            <button type="button" class="btn btn-sm btn-ghost" :disabled="removing" @click="selected = []">取消选择</button>
+            <button type="button" class="btn btn-sm btn-error btn-soft" :disabled="removing" @click="deleteSelected()"><ui-icon name="trash-2" class="icon-sm"></ui-icon>移除所选</button>
+          </div>
           <div class="table-wrap" x-show="filteredMailboxes.length">
             <table class="table table-sm">
-              <thead><tr><th>邮箱</th><th>邮箱服务</th><th>最近错误</th><th>接入时间</th><th class="col-actions">操作</th></tr></thead>
+              <thead><tr><th class="col-check"><input type="checkbox" class="checkbox checkbox-sm" aria-label="全选当前列表" :checked="allSelected" @change="toggleAll($event)"></th><th>邮箱</th><th>邮箱服务</th><th>最近错误</th><th>接入时间</th><th class="col-actions">操作</th></tr></thead>
               <tbody><template x-for="item in filteredMailboxes" :key="item.id"><tr>
+                <td class="col-check"><input type="checkbox" class="checkbox checkbox-sm" aria-label="选择" :value="item.id" x-model="selected"></td>
                 <td><span class="mono copyable" title="点击复制" x-text="item.address" @click="$copy(item.address)"></span></td>
                 <td x-text="providerName(item.provider_id)"></td>
                 <td><span class="badge badge-sm badge-soft" :class="item.last_error ? 'badge-error' : ''" x-text="item.last_error ? '失败' : '—'"></span><span class="tooltip field-help" x-show="item.last_error" :data-tip="item.last_error"><ui-icon name="info" class="icon-sm"></ui-icon></span></td>
                 <td class="num text-muted nowrap" x-text="$time(item.created_at)"></td>
-                <td class="col-actions"><div class="row"><button type="button" class="btn btn-ghost btn-sm" @click="openMessages(item)">收信</button><button type="button" class="btn btn-sm btn-error btn-soft" @click="deleteInbox(item)">移除</button></div></td>
+                <td class="col-actions"><div class="row"><button type="button" class="btn btn-ghost btn-sm" @click="openMessages(item)">收信</button><button type="button" class="btn btn-sm btn-error btn-soft" :disabled="removing" @click="deleteInbox(item)">移除</button></div></td>
               </tr></template></tbody>
             </table>
           </div>
@@ -686,7 +692,7 @@
             <button type="button" class="btn btn-sm" x-show="providers.length" :disabled="busy || register.running || !dirty" @click="save()"><ui-icon name="save" class="icon-sm"></ui-icon>保存</button>
           </div>
           <template x-if="loading && !providers.length"><div class="skeleton metric-skeleton"></div></template>
-          <div class="grid grid-3" x-show="providers.length">
+          <div class="grid grid-4" x-show="providers.length">
             <div class="field">
               <label class="field-label" for="register-provider">邮箱服务<span class="tooltip field-help" data-tip="通过所选邮箱服务创建新邮箱并接收验证码；部分邮箱域名可能被上游拒绝"><ui-icon name="info" class="icon-sm"></ui-icon></span></label>
               <ui-select id="register-provider" class="block" x-model="config.provider_id" :disabled="register.running" placeholder="选择邮箱服务">
@@ -700,6 +706,10 @@
             <div class="field">
               <label class="field-label" for="register-threads">并发线程<span class="tooltip field-help" data-tip="同时进行的注册任务数，最多 16 个"><ui-icon name="info" class="icon-sm"></ui-icon></span></label>
               <label class="input input-sm"><input id="register-threads" type="number" min="1" max="16" x-model.number="config.threads" :disabled="register.running"><span class="text-subtle">个</span></label>
+            </div>
+            <div class="field">
+              <label class="field-label" for="register-interval">注册间隔<span class="tooltip field-help" data-tip="每发起一个注册任务的等待秒数，0 表示不等待；并发大于 1 时可能同时运行多个任务"><ui-icon name="info" class="icon-sm"></ui-icon></span></label>
+              <label class="input input-sm"><input id="register-interval" type="number" min="0" max="86400" step="1" x-model.number="config.interval_secs" :disabled="register.running"><span class="text-subtle">秒</span></label>
             </div>
           </div>
           <div class="empty" x-show="!loading && !providers.length">
@@ -974,7 +984,11 @@
                 <dt>线路</dt><dd class="row row-xs"><span class="badge badge-sm badge-soft" x-show="detail.is_codex">Codex</span><span class="badge badge-sm badge-soft">Web</span></dd>
                 <dt>状态</dt><dd class="row row-xs"><span class="badge badge-sm badge-soft" :class="statuses[detail.effective_status || detail.status] || 'badge-neutral'" x-text="detail.effective_status || detail.status"></span><button type="button" class="btn btn-xs btn-warning btn-soft" x-show="hasCooldown(detail)" :disabled="busy === detail.access_token" @click="clearCooldown(detail)">解除冷却</button></dd>
                 <dt>记忆状态</dt><dd class="row row-xs"><span class="badge badge-sm badge-soft" :class="memoryBadgeClass(detail)" x-text="memoryBadgeText(detail)"></span><span class="text-xs text-muted num" x-show="memoryState(detail)?.checkedAt" x-text="`更新于 ${$time(memoryState(detail)?.checkedAt)}`"></span></dd>
-                <dt>账号代理</dt><dd x-text="detail.proxy || '使用全局代理'"></dd>
+                <dt>账号代理</dt>
+                <dd class="row row-xs">
+                  <span x-text="detail.proxy || (detail.resin_account ? 'Resin' : '跟随系统设置')"></span>
+                  <span class="mono copyable" x-show="detail.resin_account" title="点击复制 Resin 账号标识" x-text="detail.resin_account" @click="$copy(detail.resin_account)"></span>
+                </dd>
                 <dt>今日生图</dt><dd class="num" x-text="dailyText(detail)"></dd>
                 <dt>调用</dt><dd class="num" x-text="`成功 ${detail.success} · 失败 ${detail.fail} · 进行中 ${detail.image_inflight}`"></dd>
                 <dt>生图冷却截止</dt><dd class="num" x-text="detail.image_cooldown_until ? `${$time(detail.image_cooldown_until)} (${resetText(detail.image_cooldown_until)})` : '—'"></dd>
@@ -1046,7 +1060,7 @@
             </ui-select>
           </div>
           <div class="field">
-            <label class="field-label" for="account-proxy">账号代理<span class="tooltip field-help" data-tip="留空时使用全局代理"><ui-icon name="info" class="icon-sm"></ui-icon></span></label>
+            <label class="field-label" for="account-proxy">账号代理<span class="tooltip field-help" data-tip="留空时跟随系统设置，启用 Resin 后按账号分配出口 IP"><ui-icon name="info" class="icon-sm"></ui-icon></span></label>
             <div class="input-group">
               <input id="account-proxy" class="input input-sm mono" x-model="edit.proxy" placeholder="http://127.0.0.1:7890">
               <button type="button" class="btn btn-sm" :disabled="!edit.proxy || edit.testing" @click="testProxy()"><span class="loading loading-spinner loading-xs" x-show="edit.testing"></span><ui-icon name="plug-zap" class="icon-sm" x-show="!edit.testing"></ui-icon>测试</button>
@@ -1842,22 +1856,22 @@
               </div>
             </div>
 
-            <!-- FlareSolverr -->
+            <!-- 代理与清障 -->
             <div x-show="tab === 'clearance'">
               <div role="alert" class="alert alert-soft alert-warning settings-alert">
                 <ui-icon name="triangle-alert"></ui-icon>
-                <span>WARP 部署需启动 flaresolverr、privoxy、warp-proxy 容器，Resin 部署需启动 resin 容器。代理优先级：账号代理 &gt; 清障代理 &gt; 显式代理 &gt; 全局代理。</span>
+                <span>WARP 部署需启动 flaresolverr、privoxy、warp-proxy 容器，Resin 部署需启动 resin 容器。账号单独配置的代理优先。</span>
               </div>
               <div class="setting-row">
-                <div class="setting-text"><div class="setting-name">启用清障</div><p class="setting-desc">请求被 Cloudflare 拦截时获取通行凭证后重试。</p></div>
+                <div class="setting-text"><div class="setting-name">启用代理与清障</div><p class="setting-desc">开启后应用下方出站设置，通行凭证可单独关闭。</p></div>
                 <div class="tabs tabs-box tabs-sm segmented"><template x-for="[value, label] in onOff"><button type="button" class="tab" :class="{ 'tab-active': config.proxy_runtime.enabled === value }" @click="config.proxy_runtime.enabled = value" x-text="label"></button></template></div>
               </div>
               <div class="setting-row">
-                <div class="setting-text"><div class="setting-name">出站方式</div><p class="setting-desc">单代理固定出口；Resin 随机池为每个上游请求随机选择节点。</p></div>
+                <div class="setting-text"><div class="setting-name">出站方式</div><p class="setting-desc">Resin 为每个账号分配出口 IP，在租约有效期内优先复用。</p></div>
                 <div class="tabs tabs-box tabs-sm segmented"><template x-for="[value, label] in egressModes"><button type="button" class="tab" :class="{ 'tab-active': config.proxy_runtime.egress_mode === value }" :disabled="!config.proxy_runtime.enabled" @click="config.proxy_runtime.egress_mode = value" x-text="label"></button></template></div>
               </div>
               <div class="setting-row">
-                <div class="setting-text"><div class="setting-name">清障代理地址</div><p class="setting-desc">支持 http、https、socks5；Resin 随机池填 http://Default:令牌@resin:2260。</p></div>
+                <div class="setting-text"><div class="setting-name">上游代理地址</div><p class="setting-desc">支持 HTTP、HTTPS、SOCKS5。Resin 示例为 http://Default:令牌@resin:2260。</p></div>
                 <div class="vstack vstack-xs">
                   <div class="input-group">
                     <input class="input input-sm" x-model="config.proxy_runtime.proxy_url" :disabled="!config.proxy_runtime.enabled || !['single_proxy', 'resin'].includes(config.proxy_runtime.egress_mode)" placeholder="http://privoxy:8118">
@@ -1867,7 +1881,7 @@
                 </div>
               </div>
               <div class="setting-row">
-                <div class="setting-text"><div class="setting-name">资源代理地址</div><p class="setting-desc">下载图片等资源时使用的代理；不填写时使用清障代理。</p></div>
+                <div class="setting-text"><div class="setting-name">资源代理地址</div><p class="setting-desc">下载图片等资源时使用。留空可沿用账号的出口 IP。</p></div>
                 <input class="input input-sm" x-model="config.proxy_runtime.resource_proxy_url" :disabled="!config.proxy_runtime.enabled || !['single_proxy', 'resin'].includes(config.proxy_runtime.egress_mode)">
               </div>
               <div class="setting-row">

@@ -238,3 +238,83 @@ func TestRegisterServiceMockFlow(t *testing.T) {
 		t.Fatalf("missing sentinel flows: %v", flows)
 	}
 }
+
+func TestRegisterConfigInterval(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "register.json")
+	svc := NewRegisterService(nil, nil, nil, path)
+	if svc.Snapshot().IntervalSecs != 0 {
+		t.Fatalf("expected interval to default to 0, got %d", svc.Snapshot().IntervalSecs)
+	}
+	if _, err := svc.Update(RegisterConfig{ProviderID: "p", Total: 2, Threads: 1, IntervalSecs: -1}); err == nil {
+		t.Fatal("expected negative interval to be rejected")
+	}
+	if _, err := svc.Update(RegisterConfig{ProviderID: "p", Total: 2, Threads: 1, IntervalSecs: registerMaxInterval + 1}); err == nil {
+		t.Fatal("expected oversized interval to be rejected")
+	}
+	snapshot, err := svc.Update(RegisterConfig{ProviderID: "p", Total: 2, Threads: 1, IntervalSecs: 45})
+	if err != nil || snapshot.IntervalSecs != 45 {
+		t.Fatalf("unexpected update result: interval=%d err=%v", snapshot.IntervalSecs, err)
+	}
+	reloaded := NewRegisterService(nil, nil, nil, path)
+	if reloaded.Snapshot().IntervalSecs != 45 {
+		t.Fatalf("expected interval to persist, got %d", reloaded.Snapshot().IntervalSecs)
+	}
+}
+
+func TestDispatchRegisterJobsInterval(t *testing.T) {
+	const interval = 30 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	jobs := make(chan int)
+	go dispatchRegisterJobs(ctx, 3, interval, jobs)
+	var times []time.Time
+	var indexes []int
+	for index := range jobs {
+		indexes = append(indexes, index)
+		times = append(times, time.Now())
+	}
+	if len(indexes) != 3 || indexes[0] != 1 || indexes[1] != 2 || indexes[2] != 3 {
+		t.Fatalf("unexpected job order: %v", indexes)
+	}
+	if elapsed := times[2].Sub(times[0]); elapsed < 2*interval-5*time.Millisecond {
+		t.Fatalf("jobs dispatched too quickly: first-to-last %v", elapsed)
+	}
+}
+
+func TestDispatchRegisterJobsWithoutInterval(t *testing.T) {
+	ctx := context.Background()
+	jobs := make(chan int)
+	go dispatchRegisterJobs(ctx, 4, 0, jobs)
+	started := time.Now()
+	count := 0
+	for range jobs {
+		count++
+	}
+	if count != 4 {
+		t.Fatalf("expected 4 jobs, got %d", count)
+	}
+	if elapsed := time.Since(started); elapsed > 200*time.Millisecond {
+		t.Fatalf("jobs without interval were delayed: %v", elapsed)
+	}
+}
+
+func TestDispatchRegisterJobsStopsOnCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	jobs := make(chan int)
+	go dispatchRegisterJobs(ctx, 3, time.Hour, jobs)
+	if index := <-jobs; index != 1 {
+		t.Fatalf("expected first job, got %d", index)
+	}
+	cancel()
+	done := make(chan struct{})
+	go func() {
+		for range jobs {
+		}
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("dispatcher did not stop after cancellation")
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/WangXingFan/chatimage/internal/config"
+	"github.com/WangXingFan/chatimage/internal/repository"
 	"github.com/WangXingFan/chatimage/internal/service"
 )
 
@@ -48,7 +49,7 @@ func TestMailAdminLifecycle(t *testing.T) {
 	}
 	for _, route := range []struct{ method, path string }{
 		{"GET", "/api/mail/types"}, {"GET", "/api/mail/providers"}, {"POST", "/api/mail/providers"}, {"POST", "/api/mail/providers/id"}, {"DELETE", "/api/mail/providers/id"},
-		{"GET", "/api/mail/mailboxes"}, {"POST", "/api/mail/mailboxes"}, {"GET", "/api/mail/mailboxes/id/messages"}, {"DELETE", "/api/mail/mailboxes/id"},
+		{"GET", "/api/mail/mailboxes"}, {"POST", "/api/mail/mailboxes"}, {"DELETE", "/api/mail/mailboxes"}, {"GET", "/api/mail/mailboxes/id/messages"}, {"DELETE", "/api/mail/mailboxes/id"},
 	} {
 		if result := request(route.method, route.path, "", nil); result.Code != 401 {
 			t.Fatalf("anonymous request: %s %s = %d", route.method, route.path, result.Code)
@@ -105,8 +106,34 @@ func TestMailAdminLifecycle(t *testing.T) {
 			t.Fatalf("list leaked secret: %s", result.Body)
 		}
 	}
-	request("DELETE", "/api/mail/providers/"+id, "admin-secret", nil)
+	for _, item := range []repository.Mailbox{
+		{ID: "inbox-batch-1", ProviderID: id, Address: "batch1@example.org", Credentials: map[string]string{}},
+		{ID: "inbox-batch-2", ProviderID: id, Address: "batch2@example.org", Credentials: map[string]string{}},
+		{ID: "inbox-batch-3", ProviderID: id, Address: "batch3@example.org", Credentials: map[string]string{}},
+	} {
+		if err := env.repo.CreateMailbox(context.Background(), item); err != nil {
+			t.Fatal(err)
+		}
+	}
+	result = request("DELETE", "/api/mail/mailboxes", "admin-secret", map[string]any{"ids": []string{}})
+	if result.Code != 400 {
+		t.Fatalf("empty batch delete: %d %s", result.Code, result.Body)
+	}
+	result = request("DELETE", "/api/mail/mailboxes", "admin-secret", map[string]any{"ids": []string{"inbox-batch-1", "inbox-batch-2", "inbox-batch-2", " "}})
+	if result.Code != 200 || !strings.Contains(result.Body.String(), `"removed":2`) {
+		t.Fatalf("batch delete: %d %s", result.Code, result.Body)
+	}
 	remaining, err := env.repo.Mailboxes(context.Background(), "")
+	if err != nil || len(remaining) != 2 {
+		t.Fatalf("unexpected mailboxes after batch delete: %d %v", len(remaining), err)
+	}
+	for _, item := range remaining {
+		if item.ID == "inbox-batch-1" || item.ID == "inbox-batch-2" {
+			t.Fatalf("deleted mailbox still present: %s", item.ID)
+		}
+	}
+	request("DELETE", "/api/mail/providers/"+id, "admin-secret", nil)
+	remaining, err = env.repo.Mailboxes(context.Background(), "")
 	if err != nil || len(remaining) != 0 {
 		t.Fatal("deleting provider did not remove its local mailboxes")
 	}

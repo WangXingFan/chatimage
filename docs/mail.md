@@ -18,7 +18,7 @@
 | `outlook_token` | Outlook / Hotmail | 接入已有邮箱凭证，Graph / IMAP 收信 |
 
 1. 在「邮箱服务」添加连接，填写服务地址、域名和凭证，保存。
-2. 在「收件箱」点击「接入邮箱」，选择创建或接入已有邮箱。
+2. 在「收件箱」点击「接入邮箱」，选择创建或接入已有邮箱；勾选多个邮箱后可批量移除。
 3. 点击「收信」查看最近 20 封邮件；六位数字验证码可点击复制。开启「自动收信」后每 5 秒刷新，关闭弹窗后停止。
 
 服务字段在页面提示中说明。域名可用逗号或换行分隔。修改连接时，密钥留空会保留原值；已有连接不能更换服务类型。停用连接后不能创建邮箱或收信。
@@ -51,6 +51,7 @@ Graph 请求使用项目的全局代理；IMAP 使用 TLS 直连，默认 `outlo
 | GET / POST | `/api/mail/providers` | 服务列表 / 添加服务 |
 | POST / DELETE | `/api/mail/providers/:id` | 修改 / 删除服务 |
 | GET / POST | `/api/mail/mailboxes` | 邮箱列表 / 接入邮箱 |
+| DELETE | `/api/mail/mailboxes` | 批量移除本地邮箱（请求体 `ids`） |
 | DELETE | `/api/mail/mailboxes/:id` | 移除本地邮箱 |
 | GET | `/api/mail/mailboxes/:id/messages` | 收信并提取验证码 |
 

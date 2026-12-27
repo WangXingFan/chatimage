@@ -10,7 +10,6 @@ import (
 
 	"github.com/WangXingFan/chatimage/internal/config"
 	"github.com/WangXingFan/chatimage/internal/repository"
-	chatgpt "github.com/WangXingFan/chatimage/internal/upstream"
 )
 
 type CatalogService struct {
@@ -110,7 +109,7 @@ func (s *CatalogService) fetch(ctx context.Context, accounts []repository.Accoun
 		if err != nil {
 			continue
 		}
-		items, err := chatgpt.NewOpenAIBackendAPI(token, current.Proxy, s.proxy, s.config).WithAccountID(current.AccountID).ListModels(ctx)
+		items, err := s.accounts.newBackendAPI(current, token).ListModels(ctx)
 		if err != nil {
 			continue
 		}

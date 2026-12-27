@@ -63,6 +63,13 @@ func (s *AccountService) DailyLimit() int {
 	return s.proxy.config.Image.AccountDailyLimit
 }
 
+func (s *AccountService) ResinAccount(item repository.Account) string {
+	if item.Proxy != "" {
+		return ""
+	}
+	return s.proxy.forAccount(item.Email).resinAccount
+}
+
 func (s *AccountService) List(ctx context.Context, page int, pageSize int, query string, accountType string, status string) ([]repository.Account, int64, []string, error) {
 	return s.repo.AccountPageWithLimit(ctx, page, pageSize, query, accountType, status, s.DailyLimit(), time.Now().UTC())
 }
@@ -448,7 +455,7 @@ func (s *AccountService) RefreshScheduled(ctx context.Context) error {
 	// 每轮最多同步 1 个标记为 free 的正常号，自动修正升级 Plus 后旧 JWT 遗留的套餐标签（非致命）。
 	if len(planSync) > 0 {
 		item := planSync[0]
-		plan, acctID, err := chatgpt.NewOpenAIBackendAPI(item.AccessToken, item.Proxy, s.proxy, s.proxy.config).WithAccountID(item.AccountID).AccountPlan(ctx)
+		plan, acctID, err := s.newBackendAPI(item, item.AccessToken).AccountPlan(ctx)
 		if err == nil && plan != "" && (plan != item.Type || (acctID != "" && item.AccountID == "")) {
 			_, _ = s.repo.RecordAccountHealthCheck(ctx, item.ID, plan, acctID, 0, "")
 		}
@@ -496,7 +503,7 @@ func (s *AccountService) refreshTokenForEmail(ctx context.Context, email string,
 	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, authBase+"/oauth/token", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("User-Agent", openAIUserAgent)
-	response, err := s.proxy.Client(current.Proxy, false, false).Do(req)
+	response, err := s.proxy.oauthClient(current.Proxy, current.Email).Do(req)
 	if err != nil {
 		s.recordRefreshError(ctx, current.AccessToken, err.Error())
 		return current.AccessToken, false, err
@@ -621,7 +628,7 @@ func (s *AccountService) newBackendAPI(item repository.Account, token string) *c
 	if accountID == "" {
 		accountID = tokenAccountID(token)
 	}
-	client := chatgpt.NewOpenAIBackendAPI(token, item.Proxy, s.proxy, s.proxy.config).WithAccountID(accountID)
+	client := chatgpt.NewOpenAIBackendAPI(token, item.Proxy, s.proxy.forAccount(item.Email), s.proxy.config).WithAccountID(accountID)
 	if s.backendBaseURL != "" {
 		client.WithBaseURL(s.backendBaseURL)
 	}
