@@ -597,10 +597,16 @@
         </div>
         <div class="vstack" x-show="tab === 'inboxes'">
           <label class="input input-sm search" x-show="mailboxes.length"><ui-icon name="search" class="icon-sm"></ui-icon><input type="search" x-model="query" placeholder="搜索邮箱或服务"></label>
-          <div class="row row-wrap" x-show="selected.length">
+          <div class="row row-wrap" x-show="filteredMailboxes.length">
+            <label class="check-row"><input type="checkbox" class="checkbox checkbox-sm" :checked="allSelected" :disabled="!filteredMailboxes.length" @change="toggleAll($event)"><span>全选</span></label>
             <span class="text-muted num">已选 <span x-text="selected.length"></span> 项</span>
-            <button type="button" class="btn btn-sm btn-ghost" :disabled="removing" @click="selected = []">取消选择</button>
-            <button type="button" class="btn btn-sm btn-error btn-soft" :disabled="removing" @click="deleteSelected()"><ui-icon name="trash-2" class="icon-sm"></ui-icon>移除所选</button>
+            <span class="spacer"></span>
+            <button type="button" class="btn btn-sm btn-ghost" :disabled="!selected.length || removing" @click="selected = []">取消选择</button>
+            <button type="button" class="btn btn-sm btn-error btn-soft" :disabled="!selected.length || removing" @click="deleteSelected()">
+              <span class="loading loading-spinner loading-xs" x-show="removing"></span>
+              <ui-icon name="trash-2" class="icon-sm" x-show="!removing"></ui-icon>
+              移除所选<span class="num" x-show="selected.length" x-text="`（${selected.length}）`"></span>
+            </button>
           </div>
           <div class="table-wrap" x-show="filteredMailboxes.length">
             <table class="table table-sm">
