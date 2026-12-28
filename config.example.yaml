@@ -24,7 +24,7 @@ max_upload_mb: 50
 
 # 账号与 Token 配置
 account:
-  # 账号刷新间隔（分钟）
+  # 账号刷新间隔（分钟），0 关闭自动刷新
   refresh_interval_minute: 5
   # 是否自动移除无效账号
   auto_remove_invalid: true
@@ -61,7 +61,7 @@ proxy_runtime:
 
 # 图片配置
 image:
-  # 图片保留天数，超期后自动清理本机、WebDAV 生成图片及上传的参考图
+  # 图片、参考图、已完成任务及日志保留天数，0 关闭按天清理，不影响磁盘空间清理
   retention_days: 30
   # 图片任务轮询超时（秒）
   poll_timeout_secs: 300
@@ -85,7 +85,7 @@ image:
   storage:
     # 是否启用图片二次落地
     enabled: false
-    # 保存模式：local 或 webdav
+    # 保存模式：local、webdav 或 both，使用 WebDAV 需同时启用 enabled
     mode: local
     # WebDAV 服务地址
     webdav_url: ""

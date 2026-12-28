@@ -115,6 +115,14 @@ func TestMailAdminLifecycle(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := env.repo.MarkRegistrationFailed(context.Background(), "inbox-batch-2"); err != nil {
+		t.Fatal(err)
+	}
+	result = request("GET", "/api/mail/mailboxes?page=1&page_size=1&query=batch&failed_only=true", "admin-secret", nil)
+	var page repository.MailboxPage
+	if err := json.Unmarshal(result.Body.Bytes(), &page); err != nil || page.Total != 1 || len(page.Items) != 1 || page.Items[0].ID != "inbox-batch-2" || page.Counts[id] != 4 {
+		t.Fatalf("unexpected filtered mailbox page: %s", result.Body)
+	}
 	result = request("DELETE", "/api/mail/mailboxes", "admin-secret", map[string]any{"ids": []string{}})
 	if result.Code != 400 {
 		t.Fatalf("empty batch delete: %d %s", result.Code, result.Body)

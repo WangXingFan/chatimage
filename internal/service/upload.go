@@ -140,13 +140,17 @@ func (s *UploadService) Read(ownerID string, name string) ([]byte, string, error
 }
 
 func (s *UploadService) CleanupExpired(ctx context.Context) error {
-	if s.config == nil || s.config.Image.RetentionDays <= 0 {
+	if s.config == nil {
+		return nil
+	}
+	days := s.config.RetentionDays()
+	if days <= 0 {
 		return nil
 	}
 	if err := os.MkdirAll(s.root, 0755); err != nil {
 		return err
 	}
-	cutoffTime := time.Now().Add(-time.Duration(s.config.Image.RetentionDays) * 24 * time.Hour)
+	cutoffTime := time.Now().Add(-time.Duration(days) * 24 * time.Hour)
 	var errs []error
 	err := filepath.Walk(s.root, func(path string, info os.FileInfo, walkErr error) error {
 		if walkErr != nil {

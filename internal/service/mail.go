@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"strings"
 	"sync"
@@ -66,8 +67,8 @@ func (s *MailService) DeleteProvider(ctx context.Context, id string) error {
 	return s.repo.DeleteMailProvider(ctx, id)
 }
 
-func (s *MailService) Mailboxes(ctx context.Context, providerID string) ([]repository.Mailbox, error) {
-	return s.repo.Mailboxes(ctx, providerID)
+func (s *MailService) ListMailboxes(ctx context.Context, filter repository.MailboxFilter) (repository.MailboxPage, error) {
+	return s.repo.ListMailboxes(ctx, filter)
 }
 
 func (s *MailService) client(provider repository.MailProvider) *mailbox.Client {
@@ -150,14 +151,20 @@ func (s *MailService) Messages(ctx context.Context, id string) ([]mailbox.Messag
 			return nil, err
 		}
 	}
-	inbox := mailbox.Inbox{Address: item.Address, Credentials: item.Credentials}
+	inbox := mailbox.Inbox{Address: item.Address, Credentials: maps.Clone(item.Credentials)}
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	result, fetchErr := s.client(provider).Messages(ctx, &inbox)
-	item.Credentials, item.LastError = inbox.Credentials, ""
-	if fetchErr != nil {
-		item.LastError = fetchErr.Error()
+	lastError := ""
+	if fetchErr != nil && !errors.Is(fetchErr, context.Canceled) {
+		lastError = fetchErr.Error()
+	} else if fetchErr != nil {
+		lastError = item.LastError
 	}
+	if lastError == item.LastError && maps.Equal(inbox.Credentials, item.Credentials) {
+		return result, fetchErr
+	}
+	item.Credentials, item.LastError = inbox.Credentials, lastError
 	// The HTTP caller may have disconnected after a refresh_token was rotated.
 	saveCtx, saveCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer saveCancel()

@@ -124,8 +124,21 @@ func TestCleanupExpiredContinuesOnSingleWebDAVError(t *testing.T) {
 		Storage:       config.ImageStorage{WebDAVURL: server.URL, WebDAVRootPath: "images"},
 	}}
 	service := &ImageService{repo: repo, config: cfg, root: t.TempDir()}
+	local := filepath.Join(service.root, "2020", "01", "01", "fail.png")
+	if err := os.MkdirAll(filepath.Dir(local), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(local, []byte("local"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	if err := service.CleanupExpired(context.Background()); err == nil {
 		t.Fatal("expected error for failed WebDAV deletion")
+	}
+	if _, err := os.Stat(local); err != nil {
+		t.Fatalf("local copy lost on WebDAV error: %v", err)
+	}
+	if _, err := repo.File(context.Background(), "2020/01/01/fail.png"); err != nil {
+		t.Fatalf("retry index lost on WebDAV error: %v", err)
 	}
 	if !deleted["/images/2020/01/02/ok.png"] || len(deleted) != 1 {
 		t.Fatalf("expected only second expired image deleted despite first failure, got %#v", deleted)

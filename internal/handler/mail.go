@@ -3,6 +3,8 @@ package handler
 import (
 	"errors"
 	"net/http"
+	"strings"
+	"time"
 
 	"github.com/WangXingFan/chatimage/internal/mailbox"
 	"github.com/WangXingFan/chatimage/internal/repository"
@@ -81,8 +83,27 @@ func (h *MailHandler) deleteProvider(c *gin.Context) {
 }
 
 func (h *MailHandler) mailboxes(c *gin.Context) {
-	items, err := h.service.Mailboxes(c.Request.Context(), c.Query("provider_id"))
-	mailResult(c, gin.H{"mailboxes": items}, err)
+	filter := repository.MailboxFilter{
+		ProviderID: c.Query("provider_id"), Query: strings.TrimSpace(c.Query("query")),
+		FailedOnly: c.Query("failed_only") == "true",
+	}
+	// 旧客户端未传分页参数时仍返回全部匹配结果。
+	if c.Query("page") != "" || c.Query("page_size") != "" {
+		filter.Page = max(1, intQuery(c.Query("page"), 1))
+		filter.Size = min(100, max(1, intQuery(c.Query("page_size"), 20)))
+	}
+	for key, target := range map[string]*time.Time{"from": &filter.From, "before": &filter.Before} {
+		if value := c.Query(key); value != "" {
+			parsed, err := time.Parse(time.RFC3339, value)
+			if err != nil {
+				mailResult(c, nil, errors.New("接入时间格式无效"))
+				return
+			}
+			*target = parsed.UTC()
+		}
+	}
+	items, err := h.service.ListMailboxes(c.Request.Context(), filter)
+	mailResult(c, items, err)
 }
 
 func (h *MailHandler) createMailbox(c *gin.Context) {

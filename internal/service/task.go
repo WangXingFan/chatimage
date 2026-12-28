@@ -15,9 +15,9 @@ const maxActiveTasks = 10
 var ErrTooManyTasks = errors.New("进行中的任务太多了，请等一部分完成后再提交")
 
 type TaskService struct {
-	repo     *repository.Repository
-	ai       *AIService
-	config   *config.Config
+	repo   *repository.Repository
+	ai     *AIService
+	config *config.Config
 }
 
 func NewTaskService(repo *repository.Repository, ai *AIService, config *config.Config) *TaskService {
@@ -116,7 +116,11 @@ func (s *TaskService) runImage(identity Identity, task repository.Task, request 
 }
 
 func (s *TaskService) CleanupExpired(ctx context.Context) error {
-	return s.repo.DeleteFinishedTasksBefore(ctx, time.Now().AddDate(0, 0, -s.config.Image.RetentionDays))
+	days := s.config.RetentionDays()
+	if days <= 0 {
+		return nil
+	}
+	return s.repo.DeleteFinishedTasksBefore(ctx, time.Now().AddDate(0, 0, -days))
 }
 func title(value string) string {
 	runes := []rune(value)
@@ -125,4 +129,3 @@ func title(value string) string {
 	}
 	return value
 }
-

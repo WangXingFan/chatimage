@@ -3,11 +3,14 @@ package config
 import (
 	"errors"
 	"fmt"
+	"maps"
+	"math"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -32,6 +35,7 @@ type Config struct {
 	path           string
 	raw            map[string]any
 	mu             sync.RWMutex
+	refreshChanged chan struct{}
 }
 
 // 未配置对外生图模型名称时使用的名称
@@ -100,18 +104,11 @@ func Load(path string) (*Config, error) {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	cfg := &Config{DefaultModel: "auto", ThinkingEffort: "auto", MaxUploadMB: 50, Port: "3000", Version: "0.0.0", path: path, raw: map[string]any{}, Account: AccountSettings{RefreshIntervalMinute: 5, AutoRemoveInvalid: true}, Image: ImageSettings{RetentionDays: 30, PollTimeoutSeconds: 300, PollIntervalSeconds: 5, PollInitialWaitSeconds: 10, AccountConcurrency: 3, AccountRetries: 2, CodexModel: "gpt-6-luna", CodexImageModel: "gpt-image-2.6", MinFreeMB: 500, Storage: ImageStorage{Mode: "local", WebDAVRootPath: "chatgpt2api/images"}}, Cache: CacheSettings{Enabled: true, TTLSeconds: 60, MaxEntries: 256, StreamCache: true, NormalizeMessages: true, DropAdjacentDuplicates: true}}
-	if len(data) > 0 {
-		if err := yaml.Unmarshal(data, cfg); err != nil {
-			return nil, err
-		}
-		if err := yaml.Unmarshal(data, &cfg.raw); err != nil {
-			return nil, err
-		}
+	cfg, err := decodeConfig(path, data)
+	if err != nil {
+		return nil, err
 	}
-	if cfg.ImageModelName == "" {
-		cfg.ImageModelName = defaultImageModelName
-	}
+	cfg.refreshChanged = make(chan struct{}, 1)
 	cfg.DatabaseURL = os.Getenv("DATABASE_URL")
 	if cfg.DatabaseURL == "" {
 		cfg.DatabaseURL = "sqlite:///" + filepath.Join("data", "chatgpt2api.db")
@@ -122,8 +119,6 @@ func Load(path string) (*Config, error) {
 	if value := os.Getenv("PORT"); value != "" {
 		cfg.Port = value
 	}
-	// 监听地址。默认空 = 监听全部网卡(0.0.0.0)，与历史行为一致。
-	// 需要收紧到回环时设 BIND_ADDR=127.0.0.1；端口仍由 PORT 决定，不要写进 BIND_ADDR。
 	if value := strings.TrimSpace(os.Getenv("BIND_ADDR")); value != "" {
 		if err := validateBind(value); err != nil {
 			return nil, err
@@ -137,6 +132,53 @@ func Load(path string) (*Config, error) {
 		return nil, errors.New("请先在 config.yaml 或 CHATGPT2API_AUTH_KEY 中设置管理员密钥")
 	}
 	return cfg, nil
+}
+
+func decodeConfig(path string, data []byte) (*Config, error) {
+	cfg := &Config{DefaultModel: "auto", ThinkingEffort: "auto", MaxUploadMB: 50, Port: "3000", Version: "0.0.0", path: path, raw: map[string]any{}, Account: AccountSettings{RefreshIntervalMinute: 5, AutoRemoveInvalid: true}, Image: ImageSettings{RetentionDays: 30, PollTimeoutSeconds: 300, PollIntervalSeconds: 5, PollInitialWaitSeconds: 10, AccountConcurrency: 3, AccountRetries: 2, CodexModel: "gpt-6-luna", CodexImageModel: "gpt-image-2.6", MinFreeMB: 500, Storage: ImageStorage{Mode: "local", WebDAVRootPath: "chatgpt2api/images"}}, Cache: CacheSettings{Enabled: true, TTLSeconds: 60, MaxEntries: 256, StreamCache: true, NormalizeMessages: true, DropAdjacentDuplicates: true}}
+	if len(data) > 0 {
+		if err := yaml.Unmarshal(data, cfg); err != nil {
+			return nil, err
+		}
+		if err := yaml.Unmarshal(data, &cfg.raw); err != nil {
+			return nil, err
+		}
+	}
+	if cfg.ImageModelName == "" {
+		cfg.ImageModelName = defaultImageModelName
+	}
+	if n := cfg.Account.RefreshIntervalMinute; n < 0 || int64(n) > math.MaxInt64/int64(time.Minute) {
+		return nil, errors.New("账号刷新间隔超出范围，设为 0 可关闭自动刷新")
+	}
+	if n := cfg.Image.RetentionDays; n < 0 || int64(n) > math.MaxInt64/int64(24*time.Hour) {
+		return nil, errors.New("图片保存时长超出范围，设为 0 可关闭按天清理")
+	}
+	if err := cfg.Image.Storage.Validate(); err != nil {
+		return nil, err
+	}
+	return cfg, nil
+}
+
+func (s ImageStorage) Validate() error {
+	if s.Mode == "webdav" && !s.Enabled {
+		return errors.New("仅 WebDAV 存储需要启用 image.storage.enabled")
+	}
+	if s.Enabled && (s.Mode == "webdav" || s.Mode == "both") && strings.TrimSpace(s.WebDAVURL) == "" {
+		return errors.New("请填写 WebDAV 地址")
+	}
+	return nil
+}
+
+func (c *Config) RefreshSchedule() (int, <-chan struct{}) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.Account.RefreshIntervalMinute, c.refreshChanged
+}
+
+func (c *Config) RetentionDays() int {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.Image.RetentionDays
 }
 
 // validateBind 只接受裸的监听地址（IP 或主机名），端口必须通过 PORT 配置。
@@ -163,11 +205,14 @@ func (c *Config) Public() map[string]any {
 func (c *Config) Update(values map[string]any) (map[string]any, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	image, _ := c.raw["image"].(map[string]any)
+	raw := maps.Clone(c.raw)
+	image, _ := raw["image"].(map[string]any)
+	image = maps.Clone(image)
 	if image == nil {
 		image = map[string]any{}
 	}
-	account, _ := c.raw["account"].(map[string]any)
+	account, _ := raw["account"].(map[string]any)
+	account = maps.Clone(account)
 	if account == nil {
 		account = map[string]any{}
 	}
@@ -196,33 +241,37 @@ func (c *Config) Update(values map[string]any) (map[string]any, error) {
 		image["storage"] = value
 		delete(values, "image_storage")
 	}
-	c.raw["image"], c.raw["account"] = image, account
+	raw["image"], raw["account"] = image, account
 	for key, value := range values {
 		if key != "api-key" {
 			if key == "proxy_runtime" {
 				value = preserveClearance(c.raw[key], value)
 			}
-			c.raw[key] = value
+			raw[key] = value
 		}
 	}
-	data, err := yaml.Marshal(c.raw)
+	data, err := yaml.Marshal(raw)
+	if err != nil {
+		return nil, err
+	}
+	current, err := decodeConfig(c.path, data)
 	if err != nil {
 		return nil, err
 	}
 	if err := os.WriteFile(c.path, data, 0600); err != nil {
 		return nil, err
 	}
-	var current Config
-	if err := yaml.Unmarshal(data, &current); err != nil {
-		return nil, err
+	c.raw = current.raw
+	if current.Account.RefreshIntervalMinute != c.Account.RefreshIntervalMinute {
+		select {
+		case c.refreshChanged <- struct{}{}:
+		default:
+		}
 	}
 	c.Proxy, c.BaseURL, c.SystemPrompt, c.DefaultModel, c.ThinkingEffort, c.Account, c.Image, c.ProxyRuntime, c.Cache = current.Proxy, current.BaseURL, current.SystemPrompt, current.DefaultModel, current.ThinkingEffort, current.Account, current.Image, current.ProxyRuntime, current.Cache
 	c.ImageModelName = current.ImageModelName
 	if current.MaxUploadMB > 0 {
 		c.MaxUploadMB = current.MaxUploadMB
-	}
-	if c.ImageModelName == "" {
-		c.ImageModelName = defaultImageModelName
 	}
 	return c.publicLocked(), nil
 }
@@ -231,6 +280,19 @@ func (c *Config) publicLocked() map[string]any {
 	result := publicCopy(c.raw)
 	delete(result, "image")
 	delete(result, "account")
+	result["base_url"] = c.BaseURL
+	result["proxy"] = c.Proxy
+	result["global_system_prompt"] = c.SystemPrompt
+	result["default_upstream_model_name"] = c.DefaultModel
+	result["default_thinking_effort"] = c.ThinkingEffort
+	runtime, _ := result["proxy_runtime"].(map[string]any)
+	if runtime == nil {
+		runtime = map[string]any{"enabled": false}
+		result["proxy_runtime"] = runtime
+	}
+	if runtime["clearance"] == nil {
+		runtime["clearance"] = map[string]any{"mode": "none"}
+	}
 	result["image_model_name"] = c.ImageModelName
 	result["image_retention_days"] = c.Image.RetentionDays
 	result["image_poll_timeout_secs"] = c.Image.PollTimeoutSeconds

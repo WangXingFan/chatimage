@@ -831,6 +831,7 @@ Alpine.data("overview", () => {
 const progressLabels = { getting_account: "确认可用账号", uploading: "上传图片", bootstrapping: "预热首页", getting_token: "获取凭证", preparing_conversation: "准备会话", starting_generation: "启动生成", generating: "生成中", receiving_image: "接收图片" };
 const ratios = [["1:1", 1024, 1024, "square"], ["2:3", 1024, 1536, "rectangle-vertical"], ["3:2", 1536, 1024, "rectangle-horizontal"], ["3:4", 1024, 1365, "rectangle-vertical"], ["4:3", 1365, 1024, "rectangle-horizontal"], ["9:16", 1088, 1920, "rectangle-vertical"], ["16:9", 1920, 1088, "rectangle-horizontal"], ["auto", 1024, 1024, "image"]];
 const running = (part) => part.status === "queued" || part.status === "running";
+const expiredPart = (part) => ({ ...part, status: "error", error: "任务已过期或不存在" });
 const imagePart = (task, index, total, ratio) => ({ type: "image_task", task_id: String(task.id), index, total, ratio, status: task.status, progress: task.progress, elapsed_seconds: task.elapsed_seconds, duration_ms: task.duration_ms, url: task.results[0]?.url, error: task.error });
 const userContent = (text, images) => images.length ? [...(text ? [{ type: "text", text }] : []), ...images.map((image) => ({ type: "image_url", image_url: { url: image.url } }))] : text;
 const sizeOf = (settings) => settings.ratio === "auto" ? "auto" : ratios.find(([value]) => value === settings.ratio).slice(1, 3).join("x");
@@ -1076,15 +1077,16 @@ Alpine.data("chat", () => {
     async begin(type, model, title, content, extra) {
       const turn = [{ role: "user", content }];
       if (this.active) {
+        const id = this.activeId;
         const messages = [...this.active.messages, ...turn];
-        await this.save(this.activeId, { messages });
-        return { id: this.activeId, messages, turn };
+        await this.save(id, { messages });
+        return { id, messages, turn };
       }
+      const seq = selectionSeq;
       const created = await api("/api/conversations", { method: "POST", body: { title: title.slice(0, 30), type, model, messages: turn, extra } });
-      selectionSeq++;
       this.loaded[created.id] = created;
       this.list.unshift({ id: created.id, title: created.title, type });
-      this.activeId = created.id;
+      if (seq === selectionSeq) this.activeId = created.id;
       return { id: created.id, messages: turn, turn };
     },
 
@@ -1357,11 +1359,22 @@ Alpine.data("chat", () => {
           if (!ids.length) break;
           await sleep(2000);
           if (this.gone || !this.loaded[id]) break;
-          const found = new Map((await api(`/api/tasks?ids=${ids}`)).items.map((task) => [String(task.id), task]));
+          const { items, missing_ids = [] } = await api(`/api/tasks?ids=${ids}`);
+          const found = new Map(items.map((task) => [String(task.id), task]));
+          const missing = new Set(missing_ids.map(String));
           const latest = this.loaded[id];
           if (this.gone || !latest) break;
-          const messages = latest.messages.map((message) => this.parts(message, "image_task").some((part) => found.has(part.task_id)) ? { ...message, content: message.content.map((part) => found.has(part.task_id) ? imagePart(found.get(part.task_id), part.index, part.total, part.ratio) : part) } : message);
-          await this.save(id, { messages });
+          let changed = false;
+          for (const message of latest.messages) {
+            for (const part of this.parts(message, "image_task").filter(running)) {
+              const task = found.get(part.task_id);
+              if (!task && !missing.has(part.task_id)) continue;
+              const next = task ? imagePart(task, part.index, part.total, part.ratio) : expiredPart(part);
+              if (part.status !== next.status || part.progress !== next.progress) changed = true;
+              Object.assign(part, next);
+            }
+          }
+          if (changed) await this.save(id, { messages: latest.messages });
         }
         this.loadQuota();
       } catch (error) {
@@ -1392,10 +1405,10 @@ Alpine.data("chat", () => {
         while (running(part) && !this.gone && this.loaded[id]) {
           await sleep(2000);
           if (this.gone || !this.loaded[id]) break;
-          const task = (await api(`/api/tasks?ids=${part.task_id}`)).items[0];
-          if (!task) break;
-          const next = imagePart(task, failed.index, failed.total, failed.ratio);
-          await replace(part.task_id, next);
+          const { items, missing_ids = [] } = await api(`/api/tasks?ids=${part.task_id}`);
+          if (!items.length && !missing_ids.map(String).includes(part.task_id)) break;
+          const next = items.length ? imagePart(items[0], failed.index, failed.total, failed.ratio) : expiredPart(part);
+          if (part.status !== next.status || part.progress !== next.progress) await replace(part.task_id, next);
           part = next;
         }
         this.loadQuota();
@@ -2713,6 +2726,8 @@ Alpine.data("keys", () => ({
 /* ---------- 页面：gallery ---------- */
 Alpine.data("gallery", () => ({
   items: [],
+  loadedFilters: "",
+  loadSeq: 0,
   storage: null,
   loading: true,
   busy: null,
@@ -2739,6 +2754,10 @@ Alpine.data("gallery", () => ({
     return Boolean(this.query.trim() || this.range.length);
   },
 
+  get resultsReady() {
+    return !this.loading && this.loadedFilters === JSON.stringify(this.filters);
+  },
+
   get paged() {
     return this.items.slice((this.page - 1) * this.size, this.page * this.size);
   },
@@ -2756,18 +2775,24 @@ Alpine.data("gallery", () => ({
   },
 
   async load(resetPage = false) {
+    const seq = ++this.loadSeq;
+    const filters = this.filters;
     this.loading = true;
     try {
-      const [list, storage] = await Promise.all([api(`/api/images?${new URLSearchParams(Object.entries(this.filters).filter(([, value]) => value))}`), api("/api/images/storage")]);
+      const [list, storage] = await Promise.all([api(`/api/images?${new URLSearchParams(Object.entries(filters).filter(([, value]) => value))}`), api("/api/images/storage")]);
+      if (seq !== this.loadSeq) return;
       this.items = list.items;
+      this.loadedFilters = JSON.stringify(filters);
       this.storage = storage;
       this.selected = this.selected.filter((rel) => list.items.some((item) => item.rel === rel));
       const maxPage = Math.max(1, Math.ceil(this.items.length / this.size));
       this.page = resetPage ? 1 : Math.min(this.page, maxPage);
     } catch (error) {
+      if (seq !== this.loadSeq) return;
+      this.loadedFilters = "";
       toast(error.message);
     } finally {
-      this.loading = false;
+      if (seq === this.loadSeq) this.loading = false;
     }
   },
 
@@ -2801,11 +2826,15 @@ Alpine.data("gallery", () => ({
   },
 
   async remove(body, title, text) {
+    if (!this.resultsReady || !body.paths?.length) return;
+    const paths = [...body.paths];
     if (!await confirmDialog({ title, text, ok: "删除" })) return;
-    const payload = body.paths ? { ...body, paths: [...body.paths] } : body;
     await this.run("delete", async () => {
-      await api("/api/images/delete", { method: "POST", body: payload });
-      await this.load();
+      try {
+        await api("/api/images/delete", { method: "POST", body: { paths } });
+      } finally {
+        await this.load();
+      }
     });
   },
 
@@ -2951,49 +2980,74 @@ Alpine.data("logs", () => {
 /* ---------- 页面：mail ---------- */
 Alpine.data("mail", () => ({
   tab: "inboxes", providers: [], mailboxes: [], types: [], loading: true, query: "",
+  range: [], failedOnly: false, page: 1, size: 20, total: 0, counts: {}, loadedQuery: "",
   form: { open: false, id: "", name: "", type: "", enabled: true, config: {}, secrets: {}, saving: false },
   inboxForm: { open: false, provider_id: "", username: "", address: "", mode: "new", saving: false },
   viewer: { open: false, id: "", address: "", messages: [], loading: false, auto: false, error: "" },
-  selected: [], removing: false, timer: null, request: null,
+  selected: [], removing: false, timer: null, request: null, listRequest: null, gone: false,
   async init() {
-    try {
-      this.types = (await api("/api/mail/types")).types;
-      await this.reload();
-      if (!this.providers.length) this.tab = "providers";
-    } catch (error) { toast(error.message); }
-    finally { this.loading = false; }
-    this.timer = setInterval(() => {
-      if (this.viewer.open && this.viewer.auto && !this.viewer.loading) this.fetchMessages();
-    }, 5000);
+    await this.reload();
+    if (!this.providers.length) this.tab = "providers";
   },
-  destroy() { clearInterval(this.timer); this.request?.abort(); },
+  destroy() {
+    this.gone = true;
+    this.listRequest?.abort();
+    this.closeMessages();
+  },
   typeLabel(kind) { return this.types.find((item) => item.type === kind)?.name || kind; },
   providerName(id) { return this.providers.find((item) => item.id === id)?.name || "—"; },
   get definition() { return this.types.find((item) => item.type === this.form.type); },
   get enabledProviders() { return this.providers.filter((item) => item.enabled); },
   get selectedProvider() { return this.providers.find((item) => item.id === this.inboxForm.provider_id); },
   get existingAllowed() { return this.types.find((item) => item.type === this.selectedProvider?.type)?.existing; },
-  get filteredMailboxes() {
-    const query = this.query.trim().toLowerCase();
-    return this.mailboxes.filter((item) => `${item.address} ${this.providerName(item.provider_id)}`.toLowerCase().includes(query));
+  get listQuery() {
+    const [start, end] = this.range;
+    const params = new URLSearchParams({ page: this.page, page_size: this.size });
+    if (this.query.trim()) params.set("query", this.query.trim());
+    if (this.failedOnly) params.set("failed_only", "true");
+    if (start) params.set("from", dayjs(start).toISOString());
+    if (end) params.set("before", dayjs(end).add(1, "day").toISOString());
+    return params.toString();
   },
+  get listReady() { return !this.loading && this.listQuery === this.loadedQuery; },
   get allSelected() {
-    return this.filteredMailboxes.length > 0 && this.filteredMailboxes.every((item) => this.selected.includes(item.id));
+    return this.mailboxes.length > 0 && this.mailboxes.every((item) => this.selected.includes(item.id));
   },
   toggleAll(event) {
-    const ids = this.filteredMailboxes.map((item) => item.id);
-    this.selected = event.target.checked ? [...new Set([...this.selected, ...ids])] : this.selected.filter((id) => !ids.includes(id));
+    this.selected = event.target.checked ? this.mailboxes.map((item) => item.id) : [];
   },
-  async reload() {
+  async reload(page = this.page) {
+    if (this.gone) return;
+    this.listRequest?.abort();
+    const request = this.listRequest = new AbortController();
+    const options = { signal: request.signal };
+    this.page = page;
+    const query = this.listQuery;
+    if (query !== this.loadedQuery) this.selected = [];
     this.loading = true;
     try {
-      const [providers, mailboxes] = await Promise.all([api("/api/mail/providers"), api("/api/mail/mailboxes")]);
+      const [providers, mailboxes, types] = await Promise.all([
+        api("/api/mail/providers", options), api(`/api/mail/mailboxes?${query}`, options),
+        this.types.length ? null : api("/api/mail/types", options),
+      ]);
+      if (request.signal.aborted) return;
+      if (types) this.types = types.types;
       this.providers = providers.providers;
+      this.total = mailboxes.total;
+      this.counts = mailboxes.provider_counts;
+      const lastPage = Math.max(1, Math.ceil(this.total / this.size));
+      if (this.page > lastPage) return this.reload(lastPage);
+      this.loadedQuery = query;
       this.mailboxes = mailboxes.mailboxes;
       this.selected = this.selected.filter((id) => this.mailboxes.some((item) => item.id === id));
-      if (this.viewer.open && !this.mailboxes.some((item) => item.id === this.viewer.id)) this.closeMessages();
-    } catch (error) { toast(error.message); }
-    finally { this.loading = false; }
+    } catch (error) {
+      if (error.name !== "AbortError") toast(error.message);
+    } finally {
+      if (this.listRequest === request) {
+        this.listRequest = null;
+        this.loading = false;
+      }
+    }
   },
   setType() {
     this.form.config = Object.fromEntries((this.definition?.fields || []).map((field) => [field.key, field.default || ""]));
@@ -3030,7 +3084,10 @@ Alpine.data("mail", () => ({
       const { mailbox } = await api("/api/mail/mailboxes", { method: "POST", body: { provider_id: form.provider_id, username: form.username, address: form.mode === "existing" || this.selectedProvider?.type === "outlook_token" ? form.address : "" } });
       form.open = false;
       this.tab = "inboxes";
-      await this.reload();
+      this.query = "";
+      this.range = [];
+      this.failedOnly = false;
+      await this.reload(1);
       this.openMessages(mailbox);
     } catch (error) { toast(error.message); }
     finally { this.inboxForm.saving = false; }
@@ -3040,6 +3097,7 @@ Alpine.data("mail", () => ({
     await this.removeInboxes([item.id]);
   },
   async deleteSelected() {
+    if (!this.listReady) return;
     const ids = [...this.selected];
     if (!ids.length) return;
     if (!await confirmDialog({ title: `移除所选 ${ids.length} 个邮箱？`, text: "同时移除本地保存的收件凭证。", ok: "移除" })) return;
@@ -3057,31 +3115,39 @@ Alpine.data("mail", () => ({
     finally { this.removing = false; }
   },
   openMessages(item) {
-    this.request?.abort();
+    if (this.gone) return;
+    this.closeMessages();
     this.viewer = { open: true, id: item.id, address: item.address, messages: [], loading: false, auto: false, error: "" };
     this.fetchMessages();
   },
-  closeMessages() { this.viewer.open = false; this.viewer.auto = false; this.request?.abort(); },
+  setAuto(enabled) {
+    clearInterval(this.timer);
+    this.viewer.auto = enabled;
+    if (enabled && this.viewer.open && !this.gone) {
+      this.timer = setInterval(() => { if (!document.hidden) this.fetchMessages(); }, 5000);
+    }
+  },
+  closeMessages() { this.viewer.open = false; this.setAuto(false); this.request?.abort(); },
   async fetchMessages() {
-    if (this.viewer.loading) return;
+    if (!this.viewer.open || this.viewer.loading) return;
     const id = this.viewer.id;
     this.viewer.loading = true;
     this.viewer.error = "";
-    this.request = new AbortController();
+    const request = this.request = new AbortController();
     try {
-      const { messages } = await api(`/api/mail/mailboxes/${id}/messages`, { signal: this.request.signal });
-      if (this.viewer.id !== id) return;
+      const { messages } = await api(`/api/mail/mailboxes/${id}/messages`, { signal: request.signal });
+      if (request.signal.aborted) return;
       this.viewer.messages = messages;
       const inbox = this.mailboxes.find((item) => item.id === id);
       if (inbox) inbox.last_error = "";
     } catch (error) {
-      if (error.name === "AbortError" || this.viewer.id !== id) return;
+      if (error.name === "AbortError" || request.signal.aborted) return;
       this.viewer.error = error.message;
-      this.viewer.auto = false;
+      this.setAuto(false);
       const inbox = this.mailboxes.find((item) => item.id === id);
       if (inbox) inbox.last_error = error.message;
       toast(error.message);
-    } finally { if (this.viewer.id === id) this.viewer.loading = false; }
+    } finally { if (this.request === request) this.viewer.loading = false; }
   },
 }));
 
@@ -3090,27 +3156,36 @@ Alpine.data("register", () => ({
   providers: [], config: { provider_id: "", total: 10, threads: 3, interval_secs: 0 }, saved: { provider_id: "", total: 10, threads: 3, interval_secs: 0 },
   register: { running: false, total: 10, threads: 3, interval_secs: 0, stats: {}, logs: [] },
   loading: true, busy: "", error: "", timer: null, request: null,
+  gone: false, onVisibility: null,
   async init() {
-    try {
-      const [mail, state] = await Promise.all([api("/api/mail/providers"), api("/api/register")]);
-      this.providers = (mail.providers || []).filter((item) => item.enabled);
-      this.register = state.register;
-      const selected = this.providers.some((item) => item.id === state.register.provider_id);
-      this.config = {
-        provider_id: selected ? state.register.provider_id : (this.providers[0]?.id || ""),
-        total: state.register.total || 10,
-        threads: state.register.threads || 3,
-        interval_secs: state.register.interval_secs || 0,
-      };
-      this.saved = { ...this.config };
-    } catch (error) {
-      this.error = error.message;
-    } finally {
-      this.loading = false;
-    }
-    this.timer = setInterval(() => this.poll(), 2000);
+    this.onVisibility = () => {
+      clearTimeout(this.timer);
+      if (!document.hidden) this.poll();
+    };
+    document.addEventListener("visibilitychange", this.onVisibility);
+    await this.reload();
   },
-  destroy() { clearInterval(this.timer); this.request?.abort(); },
+  destroy() {
+    this.gone = true;
+    clearTimeout(this.timer);
+    document.removeEventListener("visibilitychange", this.onVisibility);
+    this.request?.abort();
+  },
+  schedule() {
+    clearTimeout(this.timer);
+    if (!this.gone && !document.hidden && this.register.running) {
+      this.timer = setTimeout(() => this.poll(), 2000);
+    }
+  },
+  setState(state) {
+    this.register = state;
+    if (!this.dirty || state.running) {
+      const { provider_id, total, threads, interval_secs } = state;
+      const selected = this.providers.some((item) => item.id === provider_id);
+      this.config = { provider_id: selected || state.running ? provider_id : (this.providers[0]?.id || ""), total, threads, interval_secs };
+      this.saved = { ...this.config };
+    }
+  },
   get stats() { return this.register.stats || {}; },
   get logs() { return [...(this.register.logs || [])].reverse(); },
   get dirty() {
@@ -3119,27 +3194,33 @@ Alpine.data("register", () => ({
   levelClass(level) { return level === "error" ? "text-danger" : level === "success" ? "text-success" : level === "warning" ? "text-warning" : ""; },
   payload() { return { provider_id: this.config.provider_id, total: Number(this.config.total), threads: Number(this.config.threads), interval_secs: Math.trunc(Number(this.config.interval_secs) || 0) }; },
   async poll() {
-    if (this.busy || this.loading) return;
-    this.request?.abort();
-    this.request = new AbortController();
+    if (this.gone || document.hidden || this.busy || this.loading || this.request) return;
+    const request = this.request = new AbortController();
     try {
-      const { register } = await api("/api/register", { signal: this.request.signal });
-      this.register = register;
+      const { register } = await api("/api/register", { signal: request.signal });
+      if (request.signal.aborted) return;
+      this.setState(register);
       this.error = "";
     } catch (error) {
       if (error.name !== "AbortError") this.error = error.message;
+    } finally {
+      if (this.request === request) {
+        this.request = null;
+        this.schedule();
+      }
     }
   },
   async reload() {
-    if (this.loading) return;
+    if (this.gone || this.busy) return;
     this.loading = true;
     this.request?.abort();
-    this.request = new AbortController();
+    const request = this.request = new AbortController();
     try {
-      const [mail, state] = await Promise.all([api("/api/mail/providers"), api("/api/register", { signal: this.request.signal })]);
+      const [mail, state] = await Promise.all([api("/api/mail/providers", { signal: request.signal }), api("/api/register", { signal: request.signal })]);
+      if (request.signal.aborted) return;
       this.providers = (mail.providers || []).filter((item) => item.enabled);
-      this.register = state.register;
-      if (!this.providers.some((item) => item.id === this.config.provider_id)) {
+      this.setState(state.register);
+      if (!this.register.running && !this.providers.some((item) => item.id === this.config.provider_id)) {
         const next = this.providers[0]?.id || "";
         this.config.provider_id = next;
         this.saved.provider_id = next;
@@ -3149,7 +3230,13 @@ Alpine.data("register", () => ({
       if (error.name === "AbortError") return;
       this.error = error.message;
       toast(error.message);
-    } finally { this.loading = false; }
+    } finally {
+      if (this.request === request) {
+        this.request = null;
+        this.loading = false;
+        this.schedule();
+      }
+    }
   },
   async save() {
     const body = this.payload();
@@ -3165,7 +3252,7 @@ Alpine.data("register", () => ({
     } catch (error) {
       this.error = error.message;
       toast(error.message);
-    } finally { this.busy = ""; }
+    } finally { this.busy = ""; this.schedule(); }
   },
   async start() {
     const body = this.payload();
@@ -3183,10 +3270,10 @@ Alpine.data("register", () => ({
     } catch (error) {
       this.error = error.message;
       toast(error.message);
-    } finally { this.busy = ""; }
+    } finally { this.busy = ""; this.schedule(); }
   },
   async stop() {
-    if (this.busy) return;
+    if (this.busy || this.register.stopping) return;
     this.request?.abort();
     this.busy = "stop";
     this.error = "";
@@ -3196,7 +3283,7 @@ Alpine.data("register", () => ({
     } catch (error) {
       this.error = error.message;
       toast(error.message);
-    } finally { this.busy = ""; }
+    } finally { this.busy = ""; this.schedule(); }
   },
   async reset() {
     if (!await confirmDialog({ title: "清空注册记录？", text: "清空统计与运行日志，不影响已注册账号。", ok: "清空" })) return;
@@ -3209,7 +3296,7 @@ Alpine.data("register", () => ({
     } catch (error) {
       this.error = error.message;
       toast(error.message);
-    } finally { this.busy = ""; }
+    } finally { this.busy = ""; this.schedule(); }
   },
 }));
 
@@ -3238,7 +3325,7 @@ Alpine.data("settings", () => ({
   egressModes: [["direct", "直连"], ["single_proxy", "单代理 / WARP"], ["resin", "Resin 按账号分配"]],
   clearanceModes: [["none", "不启用"], ["manual", "手动 Cookie"], ["flaresolverr", "FlareSolverr"]],
   imageNumbers: [
-    { key: "image_retention_days", label: "图片保存时长", desc: "超过该天数的本机、WebDAV 及上传参考图会自动清理。", unit: "天" },
+    { key: "image_retention_days", label: "图片保存时长", desc: "图片、参考图、已完成任务和日志保留天数。0 关闭按天清理，磁盘空间清理仍生效。", unit: "天" },
     { key: "image_poll_timeout_secs", label: "图片轮询超时", desc: "等待单次图片生成结果的最长时间。", unit: "秒" },
     { key: "image_account_concurrency", label: "单账号图片并发", desc: "同一账号同时进行的图片任务数量上限。", unit: "个" },
     { key: "image_account_retries", label: "失败换号重试", desc: "生图失败（内容违规除外）时更换账号重试的次数，0 为不重试。", unit: "次" },
@@ -3276,6 +3363,7 @@ Alpine.data("settings", () => ({
   },
 
   isDirty(tab) {
+    if (!this.config || !this.saved) return false;
     return SETTING_TABS.find((item) => item.key === tab).fields.some((key) => JSON.stringify(this.config[key]) !== JSON.stringify(this.saved[key]));
   },
 

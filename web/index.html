@@ -572,7 +572,7 @@
       </div>
       <div class="vstack vstack-lg">
         <div class="tabs tabs-border" role="tablist">
-          <button type="button" role="tab" class="tab" :class="{ 'tab-active': tab === 'inboxes' }" @click="tab = 'inboxes'">收件箱<span class="num" x-text="mailboxes.length"></span></button>
+          <button type="button" role="tab" class="tab" :class="{ 'tab-active': tab === 'inboxes' }" @click="tab = 'inboxes'">收件箱<span class="num" x-text="total"></span></button>
           <button type="button" role="tab" class="tab" :class="{ 'tab-active': tab === 'providers' }" @click="tab = 'providers'">邮箱服务<span class="num" x-text="providers.length"></span></button>
         </div>
         <template x-if="loading && !providers.length"><div class="skeleton metric-skeleton"></div></template>
@@ -585,7 +585,7 @@
                 <td x-text="typeLabel(item.type)"></td>
                 <td class="mono text-muted" x-text="item.config.api_base || 'Microsoft'"></td>
                 <td><span class="badge badge-sm badge-soft" :class="item.enabled ? 'badge-success' : ''" x-text="item.enabled ? '启用' : '停用'"></span></td>
-                <td class="num" x-text="mailboxes.filter((inbox) => inbox.provider_id === item.id).length"></td>
+                <td class="num" x-text="counts[item.id] || 0"></td>
                 <td class="col-actions"><div class="row">
                   <button type="button" class="btn btn-ghost btn-sm" @click="editProvider(item)">编辑</button>
                   <button type="button" class="btn btn-sm btn-error btn-soft" @click="deleteProvider(item)">删除</button>
@@ -596,32 +596,38 @@
           <div class="empty" x-show="!loading && !providers.length"><ui-icon name="inbox"></ui-icon><span>添加邮箱服务后即可接入收件箱</span></div>
         </div>
         <div class="vstack" x-show="tab === 'inboxes'">
-          <label class="input input-sm search" x-show="mailboxes.length"><ui-icon name="search" class="icon-sm"></ui-icon><input type="search" x-model="query" placeholder="搜索邮箱或服务"></label>
-          <div class="row row-wrap" x-show="filteredMailboxes.length">
-            <label class="check-row"><input type="checkbox" class="checkbox checkbox-sm" :checked="allSelected" :disabled="!filteredMailboxes.length" @change="toggleAll($event)"><span>全选</span></label>
+          <div class="row row-wrap">
+            <label class="input input-sm search"><ui-icon name="search" class="icon-sm"></ui-icon><input type="search" x-model="query" placeholder="搜索邮箱或服务" @input.debounce.300ms="reload(1)"></label>
+            <ui-date mode="range" placeholder="接入日期" x-model="range" @input="$nextTick(() => reload(1))"></ui-date>
+            <label class="check-row"><input type="checkbox" class="checkbox checkbox-sm" x-model="failedOnly" @change="$nextTick(() => reload(1))"><span>仅注册失败或取消</span></label>
+            <span class="loading loading-spinner loading-xs" x-show="loading"></span>
+          </div>
+          <div class="row row-wrap" x-show="mailboxes.length">
+            <label class="check-row"><input type="checkbox" class="checkbox checkbox-sm" :checked="allSelected" :disabled="!listReady" @change="toggleAll($event)"><span>本页全选</span></label>
             <span class="text-muted num">已选 <span x-text="selected.length"></span> 项</span>
             <span class="spacer"></span>
             <button type="button" class="btn btn-sm btn-ghost" :disabled="!selected.length || removing" @click="selected = []">取消选择</button>
-            <button type="button" class="btn btn-sm btn-error btn-soft" :disabled="!selected.length || removing" @click="deleteSelected()">
+            <button type="button" class="btn btn-sm btn-error btn-soft" :disabled="!listReady || !selected.length || removing" @click="deleteSelected()">
               <span class="loading loading-spinner loading-xs" x-show="removing"></span>
               <ui-icon name="trash-2" class="icon-sm" x-show="!removing"></ui-icon>
               移除所选<span class="num" x-show="selected.length" x-text="`（${selected.length}）`"></span>
             </button>
           </div>
-          <div class="table-wrap" x-show="filteredMailboxes.length">
+          <div class="table-wrap" x-show="mailboxes.length">
             <table class="table table-sm">
-              <thead><tr><th class="col-check"><input type="checkbox" class="checkbox checkbox-sm" aria-label="全选当前列表" :checked="allSelected" @change="toggleAll($event)"></th><th>邮箱</th><th>邮箱服务</th><th>最近错误</th><th>接入时间</th><th class="col-actions">操作</th></tr></thead>
-              <tbody><template x-for="item in filteredMailboxes" :key="item.id"><tr>
+              <thead><tr><th class="col-check"><input type="checkbox" class="checkbox checkbox-sm" aria-label="全选本页" :checked="allSelected" :disabled="!listReady" @change="toggleAll($event)"></th><th>邮箱</th><th>邮箱服务</th><th>最近错误</th><th>接入时间</th><th class="col-actions">操作</th></tr></thead>
+              <tbody><template x-for="item in mailboxes" :key="item.id"><tr>
                 <td class="col-check"><input type="checkbox" class="checkbox checkbox-sm" aria-label="选择" :value="item.id" x-model="selected"></td>
-                <td><span class="mono copyable" title="点击复制" x-text="item.address" @click="$copy(item.address)"></span></td>
+                <td><span class="mono copyable" title="点击复制" x-text="item.address" @click="$copy(item.address)"></span> <span class="badge badge-sm badge-soft badge-warning" x-show="item.registration_failed">注册未完成</span></td>
                 <td x-text="providerName(item.provider_id)"></td>
                 <td><span class="badge badge-sm badge-soft" :class="item.last_error ? 'badge-error' : ''" x-text="item.last_error ? '失败' : '—'"></span><span class="tooltip field-help" x-show="item.last_error" :data-tip="item.last_error"><ui-icon name="info" class="icon-sm"></ui-icon></span></td>
                 <td class="num text-muted nowrap" x-text="$time(item.created_at)"></td>
-                <td class="col-actions"><div class="row"><button type="button" class="btn btn-ghost btn-sm" @click="openMessages(item)">收信</button><button type="button" class="btn btn-sm btn-error btn-soft" :disabled="removing" @click="deleteInbox(item)">移除</button></div></td>
+                <td class="col-actions"><div class="row"><button type="button" class="btn btn-ghost btn-sm" @click="openMessages(item)">收信</button><button type="button" class="btn btn-sm btn-error btn-soft" :disabled="!listReady || removing" @click="deleteInbox(item)">移除</button></div></td>
               </tr></template></tbody>
             </table>
           </div>
-          <div class="empty" x-show="!loading && !filteredMailboxes.length"><ui-icon name="inbox"></ui-icon><span x-text="query ? '没有匹配的邮箱' : '暂无收件箱'"></span></div>
+          <ui-pager x-show="total > 10" :page="page" :size="size" :total="total" @change="size = $event.detail.size; reload($event.detail.page)"></ui-pager>
+          <div class="empty" x-show="!loading && !mailboxes.length"><ui-icon name="inbox"></ui-icon><span x-text="query || range.length || failedOnly ? '没有匹配的邮箱' : '暂无收件箱'"></span></div>
         </div>
       </div>
 
@@ -660,7 +666,7 @@
       <dialog class="modal" x-effect="viewer.open ? $el.showModal() : $el.close()" @close="closeMessages()">
         <div class="modal-box modal-wide vstack">
           <div class="modal-head"><h2 class="modal-title mono copyable" x-text="viewer.address" title="点击复制" @click="$copy(viewer.address)"></h2><button type="button" class="btn btn-ghost btn-sm btn-square tooltip" aria-label="关闭" data-tip="关闭" @click="closeMessages()"><ui-icon name="x" class="icon-sm"></ui-icon></button></div>
-          <div class="row"><span class="text-muted" x-text="`${viewer.messages.length} 封邮件`"></span><span class="spacer"></span><label class="row"><span class="text-muted">自动收信</span><input type="checkbox" class="toggle toggle-sm" x-model="viewer.auto" aria-label="每 5 秒自动收信"></label><button type="button" class="btn btn-sm" :disabled="viewer.loading" @click="fetchMessages()"><ui-icon name="refresh-cw" class="icon-sm" :class="{ spin: viewer.loading }"></ui-icon>收信</button></div>
+          <div class="row"><span class="text-muted" x-text="`${viewer.messages.length} 封邮件`"></span><span class="spacer"></span><label class="row"><span class="text-muted">自动收信</span><input type="checkbox" class="toggle toggle-sm" :checked="viewer.auto" @change="setAuto($event.target.checked)" aria-label="每 5 秒自动收信"></label><button type="button" class="btn btn-sm" :disabled="viewer.loading" @click="fetchMessages()"><ui-icon name="refresh-cw" class="icon-sm" :class="{ spin: viewer.loading }"></ui-icon>收信</button></div>
           <div class="alert alert-soft alert-warning" x-show="viewer.error"><ui-icon name="triangle-alert"></ui-icon><span class="break-all" x-text="viewer.error"></span></div>
           <div class="skeleton metric-skeleton" x-show="viewer.loading && !viewer.messages.length"></div>
           <div class="empty" x-show="!viewer.loading && !viewer.error && !viewer.messages.length"><ui-icon name="inbox"></ui-icon><span>暂无邮件</span></div>
@@ -681,9 +687,9 @@
         <h1 class="title-page">自动注册</h1>
         <div class="row">
           <button type="button" class="btn btn-ghost btn-sm btn-square tooltip tooltip-left" data-tip="刷新" aria-label="刷新" :disabled="loading" @click="reload()"><ui-icon name="refresh-cw" class="icon-sm" :class="{ spin: loading }"></ui-icon></button>
-          <button type="button" class="btn btn-sm btn-error btn-soft" :disabled="register.running || busy" @click="reset()"><ui-icon name="rotate-ccw" class="icon-sm"></ui-icon>重置</button>
-          <button type="button" class="btn btn-sm" x-show="register.running" :disabled="busy" @click="stop()"><ui-icon name="circle-stop" class="icon-sm"></ui-icon>停止</button>
-          <button type="button" class="btn btn-sm btn-primary" x-show="!register.running" :disabled="busy || !providers.length" @click="start()"><ui-icon name="play" class="icon-sm"></ui-icon>开始注册</button>
+          <button type="button" class="btn btn-sm btn-error btn-soft" :disabled="register.running || loading || busy" @click="reset()"><ui-icon name="rotate-ccw" class="icon-sm"></ui-icon>重置</button>
+          <button type="button" class="btn btn-sm" x-show="register.running" :disabled="busy || loading || register.stopping" @click="stop()"><ui-icon name="circle-stop" class="icon-sm"></ui-icon><span x-text="register.stopping ? '停止中…' : '停止'"></span></button>
+          <button type="button" class="btn btn-sm btn-primary" x-show="!register.running" :disabled="busy || loading || !providers.length" @click="start()"><ui-icon name="play" class="icon-sm"></ui-icon>开始注册</button>
         </div>
       </div>
       <div class="vstack vstack-lg">
@@ -695,27 +701,27 @@
         <section class="panel vstack">
           <div class="panel-head">
             <h2 class="title-section">注册配置</h2>
-            <button type="button" class="btn btn-sm" x-show="providers.length" :disabled="busy || register.running || !dirty" @click="save()"><ui-icon name="save" class="icon-sm"></ui-icon>保存</button>
+            <button type="button" class="btn btn-sm" x-show="providers.length" :disabled="busy || loading || register.running || !dirty" @click="save()"><ui-icon name="save" class="icon-sm"></ui-icon>保存</button>
           </div>
           <template x-if="loading && !providers.length"><div class="skeleton metric-skeleton"></div></template>
           <div class="grid grid-4" x-show="providers.length">
             <div class="field">
               <label class="field-label" for="register-provider">邮箱服务<span class="tooltip field-help" data-tip="通过所选邮箱服务创建新邮箱并接收验证码；部分邮箱域名可能被上游拒绝"><ui-icon name="info" class="icon-sm"></ui-icon></span></label>
-              <ui-select id="register-provider" class="block" x-model="config.provider_id" :disabled="register.running" placeholder="选择邮箱服务">
+              <ui-select id="register-provider" class="block" x-model="config.provider_id" :disabled="register.running || busy || loading" placeholder="选择邮箱服务">
                 <template x-for="item in providers" :key="item.id"><option :value="item.id" x-text="item.name"></option></template>
               </ui-select>
             </div>
             <div class="field">
               <label class="field-label" for="register-total">注册数量</label>
-              <label class="input input-sm"><input id="register-total" type="number" min="1" max="1000" x-model.number="config.total" :disabled="register.running"><span class="text-subtle">个</span></label>
+              <label class="input input-sm"><input id="register-total" type="number" min="1" max="1000" x-model.number="config.total" :disabled="register.running || busy || loading"><span class="text-subtle">个</span></label>
             </div>
             <div class="field">
               <label class="field-label" for="register-threads">并发线程<span class="tooltip field-help" data-tip="同时进行的注册任务数，最多 16 个"><ui-icon name="info" class="icon-sm"></ui-icon></span></label>
-              <label class="input input-sm"><input id="register-threads" type="number" min="1" max="16" x-model.number="config.threads" :disabled="register.running"><span class="text-subtle">个</span></label>
+              <label class="input input-sm"><input id="register-threads" type="number" min="1" max="16" x-model.number="config.threads" :disabled="register.running || busy || loading"><span class="text-subtle">个</span></label>
             </div>
             <div class="field">
               <label class="field-label" for="register-interval">注册间隔<span class="tooltip field-help" data-tip="每发起一个注册任务的等待秒数，0 表示不等待；并发大于 1 时可能同时运行多个任务"><ui-icon name="info" class="icon-sm"></ui-icon></span></label>
-              <label class="input input-sm"><input id="register-interval" type="number" min="0" max="86400" step="1" x-model.number="config.interval_secs" :disabled="register.running"><span class="text-subtle">秒</span></label>
+              <label class="input input-sm"><input id="register-interval" type="number" min="0" max="86400" step="1" x-model.number="config.interval_secs" :disabled="register.running || busy || loading"><span class="text-subtle">秒</span></label>
             </div>
           </div>
           <div class="empty" x-show="!loading && !providers.length">
@@ -1451,7 +1457,7 @@
             <ui-icon name="search" class="icon-sm text-subtle"></ui-icon>
             <input type="search" placeholder="搜索文件名或提示词" x-model="query" @input.debounce.300ms="load(true)">
           </label>
-          <ui-date class="gallery-range" mode="range" placeholder="创建日期" x-model="range" @input="load(true)"></ui-date>
+          <ui-date class="gallery-range" mode="range" placeholder="创建日期" x-model="range" @input="$nextTick(() => load(true))"></ui-date>
           <span class="spacer"></span>
           <div class="tabs tabs-box tabs-sm" role="tablist">
             <button type="button" role="tab" class="tab" :class="{ 'tab-active': view === 'card' }" @click="view = 'card'">卡片</button>
@@ -1472,10 +1478,10 @@
                 <div class="row">
                   <button type="button" class="btn btn-ghost btn-sm" @click="selected = []">取消选择</button>
                   <button type="button" class="btn btn-sm" :disabled="Boolean(busy)" @click="downloadSelected()"><span class="loading loading-spinner loading-xs" x-show="busy === 'download'"></span><ui-icon name="download" class="icon-sm" x-show="busy !== 'download'"></ui-icon>下载所选</button>
-                  <button type="button" class="btn btn-sm btn-error btn-soft" :disabled="Boolean(busy)" @click="remove({ paths: [...selected] }, '删除所选图片', `删除所选的 ${selected.length} 张图片后无法恢复。`)"><ui-icon name="trash-2" class="icon-sm"></ui-icon>删除所选</button>
+                  <button type="button" class="btn btn-sm btn-error btn-soft" :disabled="Boolean(busy) || !resultsReady" @click="remove({ paths: [...selected] }, '删除所选图片', `删除所选的 ${selected.length} 张图片后无法恢复。`)"><ui-icon name="trash-2" class="icon-sm"></ui-icon>删除所选</button>
                 </div>
               </template>
-              <button type="button" class="btn btn-sm btn-error btn-soft" x-show="filtered && !selected.length" :disabled="Boolean(busy) || !items.length" @click="remove({ ...filters, all_matching: true }, '删除符合条件的图片', `删除当前筛选出的 ${items.length} 张图片后无法恢复。`)"><ui-icon name="trash-2" class="icon-sm"></ui-icon>删除筛选结果</button>
+              <button type="button" class="btn btn-sm btn-error btn-soft" x-show="filtered && !selected.length" :disabled="Boolean(busy) || !resultsReady || !items.length" @click="remove({ paths: items.map(item => item.rel) }, '删除符合条件的图片', `删除当前筛选出的 ${items.length} 张图片后无法恢复。`)"><ui-icon name="trash-2" class="icon-sm"></ui-icon>删除筛选结果</button>
             </div>
           </div>
 
@@ -1495,7 +1501,7 @@
                   <button type="button" class="btn btn-ghost btn-xs btn-square tooltip" x-show="item.prompt" data-tip="复制提示词" aria-label="复制提示词" @click="$copy(item.prompt)"><ui-icon name="copy" class="icon-sm"></ui-icon></button>
                   <button type="button" class="btn btn-ghost btn-xs btn-square tooltip" data-tip="下载" aria-label="下载" :disabled="Boolean(busy)" @click="download(item)"><ui-icon name="download" class="icon-sm"></ui-icon></button>
                   <button type="button" class="btn btn-ghost btn-xs btn-square tooltip" data-tip="复制地址" aria-label="复制地址" @click="$copy(item.url)"><ui-icon name="link-2" class="icon-sm"></ui-icon></button>
-                  <button type="button" class="btn btn-ghost btn-xs btn-square tooltip text-danger" data-tip="删除" aria-label="删除" :disabled="Boolean(busy)" @click="remove({ paths: [item.rel] }, '删除图片', '删除后无法恢复。')"><ui-icon name="trash-2" class="icon-sm"></ui-icon></button>
+                  <button type="button" class="btn btn-ghost btn-xs btn-square tooltip text-danger" data-tip="删除" aria-label="删除" :disabled="Boolean(busy) || !resultsReady" @click="remove({ paths: [item.rel] }, '删除图片', '删除后无法恢复。')"><ui-icon name="trash-2" class="icon-sm"></ui-icon></button>
                 </div>
               </div>
             </template>
@@ -1532,7 +1538,7 @@
                     <td class="col-actions">
                       <button type="button" class="btn btn-ghost btn-sm btn-square tooltip" data-tip="预览" aria-label="预览" @click="preview(item)"><ui-icon name="maximize-2" class="icon-sm"></ui-icon></button>
                       <button type="button" class="btn btn-ghost btn-sm btn-square tooltip" data-tip="下载" aria-label="下载" :disabled="Boolean(busy)" @click="download(item)"><ui-icon name="download" class="icon-sm"></ui-icon></button>
-                      <button type="button" class="btn btn-ghost btn-sm btn-square tooltip text-danger" data-tip="删除" aria-label="删除" :disabled="Boolean(busy)" @click="remove({ paths: [item.rel] }, '删除图片', `删除「${item.name}」后无法恢复。`)"><ui-icon name="trash-2" class="icon-sm"></ui-icon></button>
+                      <button type="button" class="btn btn-ghost btn-sm btn-square tooltip text-danger" data-tip="删除" aria-label="删除" :disabled="Boolean(busy) || !resultsReady" @click="remove({ paths: [item.rel] }, '删除图片', `删除「${item.name}」后无法恢复。`)"><ui-icon name="trash-2" class="icon-sm"></ui-icon></button>
                     </td>
                   </tr>
                 </template>
@@ -1783,8 +1789,8 @@
             <!-- 账号维护 -->
             <div x-show="tab === 'account'">
               <div class="setting-row">
-                <div class="setting-text"><div class="setting-name">账号刷新间隔</div><p class="setting-desc">自动刷新账号额度与状态的频率。</p></div>
-                <label class="input input-sm"><input type="number" x-model.number="config.refresh_account_interval_minute"><span class="text-subtle">分钟</span></label>
+                <div class="setting-text"><div class="setting-name">账号刷新间隔</div><p class="setting-desc">自动刷新账号额度与状态的频率，0 表示关闭。</p></div>
+                <label class="input input-sm"><input type="number" min="0" x-model.number="config.refresh_account_interval_minute"><span class="text-subtle">分钟</span></label>
               </div>
               <div class="setting-row">
                 <div class="setting-text"><div class="setting-name">自动移除异常账号</div><p class="setting-desc">账号失效或无法使用时从号池中移除。</p></div>
@@ -1801,7 +1807,7 @@
               <template x-for="item in imageNumbers" :key="item.key">
                 <div class="setting-row">
                   <div class="setting-text"><div class="setting-name" x-text="item.label"></div><p class="setting-desc" x-text="item.desc"></p></div>
-                  <label class="input input-sm"><input type="number" x-model.number="config[item.key]"><span class="text-subtle" x-text="item.unit"></span></label>
+                  <label class="input input-sm"><input type="number" min="0" x-model.number="config[item.key]"><span class="text-subtle" x-text="item.unit"></span></label>
                 </div>
               </template>
               <div class="setting-row">

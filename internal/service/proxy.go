@@ -34,12 +34,28 @@ type ProxyService struct {
 }
 
 type proxyState struct {
-	config    *config.Config
-	mu        sync.RWMutex
-	clearance map[string]Clearance
-	clientMu  sync.Mutex
-	clients   map[string]*http.Client
-	tlsClient map[string]tls_client.HttpClient
+	config     *config.Config
+	mu         sync.RWMutex
+	clearance  map[string]Clearance
+	clientMu   sync.Mutex
+	clients    map[string]*http.Client
+	tlsClient  map[string]tls_client.HttpClient
+	clientKeys []string
+	tlsKeys    []string
+}
+
+const maxCachedClients = 128
+
+// 调用方持有 clientMu。按创建顺序淘汰，只关闭闲置连接。
+func cacheClient[T interface{ CloseIdleConnections() }](clients map[string]T, keys *[]string, key string, client T) {
+	if len(*keys) >= maxCachedClients {
+		old := (*keys)[0]
+		*keys = (*keys)[1:]
+		clients[old].CloseIdleConnections()
+		delete(clients, old)
+	}
+	clients[key] = client
+	*keys = append(*keys, key)
 }
 
 func NewProxyService(config *config.Config) *ProxyService {
@@ -97,7 +113,7 @@ func (s *ProxyService) Client(accountProxy string, resource bool, upstream bool)
 		}
 	}
 	client := &http.Client{Transport: transport, Timeout: 300 * time.Second}
-	s.clients[proxyURL] = client
+	cacheClient(s.clients, &s.clientKeys, proxyURL, client)
 	return client
 }
 
@@ -115,7 +131,7 @@ func (s *ProxyService) TLSClient(accountProxy string, resource bool, timeoutSeco
 	}
 	client, err := newTLSClient(proxyURL, timeout)
 	if err == nil {
-		s.tlsClient[key] = client
+		cacheClient(s.tlsClient, &s.tlsKeys, key, client)
 	}
 	return client, err
 }

@@ -73,6 +73,7 @@ type RegisterSnapshot struct {
 	Threads      int           `json:"threads"`
 	IntervalSecs int           `json:"interval_secs"`
 	Running      bool          `json:"running"`
+	Stopping     bool          `json:"stopping"`
 	Stats        RegisterStats `json:"stats"`
 	Logs         []RegisterLog `json:"logs"`
 }
@@ -168,6 +169,7 @@ func (s *RegisterService) snapshotLocked() RegisterSnapshot {
 		Threads:      s.cfg.Threads,
 		IntervalSecs: s.cfg.IntervalSecs,
 		Running:      s.running,
+		Stopping:     s.running && s.cancel == nil,
 		Stats:        stats,
 		Logs:         logs,
 	}
@@ -186,8 +188,13 @@ func (s *RegisterService) Update(config RegisterConfig) (RegisterSnapshot, error
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.running {
+		return s.snapshotLocked(), errors.New("任务运行中，请先停止再修改配置")
+	}
+	previous := s.cfg
 	s.cfg = config
 	if err := s.saveLocked(); err != nil {
+		s.cfg = previous
 		return s.snapshotLocked(), fmt.Errorf("保存注册配置失败: %w", err)
 	}
 	return s.snapshotLocked(), nil
@@ -381,13 +388,24 @@ func (s *RegisterService) finishRun() {
 	s.appendLogLocked("warning", fmt.Sprintf("注册任务结束，成功%d，失败%d", s.stats.Success, s.stats.Fail))
 }
 
-func (s *RegisterService) registerOne(ctx context.Context, index int, providerID string) error {
+func (s *RegisterService) registerOne(ctx context.Context, index int, providerID string) (resultErr error) {
 	started := time.Now()
 	s.step(index, "info", "任务启动")
 	inbox, err := s.mail.CreateMailbox(ctx, providerID, "", "")
 	if err != nil {
 		return fmt.Errorf("创建邮箱失败: %w", err)
 	}
+	// 失败或取消时仅标记本地记录，由管理员确认后移除。
+	defer func() {
+		if resultErr == nil {
+			return
+		}
+		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if err := s.mail.repo.MarkRegistrationFailed(saveCtx, inbox.ID); err != nil {
+			s.step(index, "warning", "标记未完成邮箱失败: %v", err)
+		}
+	}()
 	email := strings.TrimSpace(inbox.Address)
 	if email == "" {
 		return errors.New("邮箱服务未返回 address")

@@ -7,6 +7,7 @@ import (
 	"crypto/md5"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"image"
 	"image/png"
 	"io"
@@ -52,6 +53,9 @@ func (s *ImageService) Save(ctx context.Context, data []byte, baseURL string, pr
 	now := time.Now()
 	rel := filepath.ToSlash(filepath.Join(now.Format("2006"), now.Format("01"), now.Format("02"), strconvTime(now)+"_"+hex.EncodeToString(digest[:])+".png"))
 	settings := s.config.Image.Storage
+	if err := settings.Validate(); err != nil {
+		return StoredImage{}, err
+	}
 	local, webdav := settings.Mode != "webdav", settings.Enabled && (settings.Mode == "webdav" || settings.Mode == "both")
 	remote := ""
 	if local {
@@ -236,19 +240,23 @@ func (s *ImageService) Delete(ctx context.Context, rel string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	removed := false
-	if os.Remove(path) == nil {
-		removed = true
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	item, err := s.repo.File(ctx, rel)
-	if err == nil && item.WebDAV {
-		if err := s.webdav().Remove(filepath.ToSlash(filepath.Join(s.config.Image.Storage.WebDAVRootPath, rel))); err == nil {
-			removed = true
-		} else if !removed {
-			return false, err
+	if err != nil && !errors.Is(err, repository.ErrNotFound) {
+		return false, err
+	}
+	// 先删远端。失败时保留本地副本和索引，便于重试。
+	if item.WebDAV {
+		if err := s.webdav().Remove(filepath.ToSlash(filepath.Join(s.config.Image.Storage.WebDAVRootPath, rel))); err != nil {
+			return false, fmt.Errorf("删除 WebDAV 图片 %s 失败: %w", rel, err)
 		}
+	}
+	removed := item.WebDAV
+	if err := os.Remove(path); err == nil {
+		removed = true
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return removed, fmt.Errorf("删除本地图片 %s 失败: %w", rel, err)
 	}
 	if err := s.repo.DeleteFile(ctx, rel); err != nil {
 		return removed, err
@@ -468,24 +476,52 @@ func (s *ImageService) Cleanup(ctx context.Context, targetMB int64, dryRun bool)
 	return map[string]any{"removed": removed, "freed_mb": freed / 1024 / 1024, "target_free_mb": targetMB, "current_free_mb": free + freed/1024/1024, "done": free+freed/1024/1024 >= targetMB, "dry_run": dryRun}, nil
 }
 func (s *ImageService) CleanupExpired(ctx context.Context) error {
-	if s.config == nil || s.config.Image.RetentionDays <= 0 {
+	if s.config == nil {
+		return nil
+	}
+	days := s.config.RetentionDays()
+	if days <= 0 {
 		return nil
 	}
 	if err := os.MkdirAll(s.root, 0755); err != nil {
 		return err
 	}
-	cutoffTime := time.Now().Add(-time.Duration(s.config.Image.RetentionDays) * 24 * time.Hour)
+	cutoffTime := time.Now().Add(-time.Duration(days) * 24 * time.Hour)
+	var errs []error
+	indexed := map[string]bool{}
+	if s.repo != nil {
+		items, err := s.repo.Files(ctx, "image")
+		if err != nil {
+			return err
+		}
+		for _, item := range items {
+			indexed[item.Path] = true
+			if !imageCreatedBefore(item, cutoffTime) {
+				continue
+			}
+			if _, err := s.Delete(ctx, item.Path); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
+	// 仅按修改时间清理未入库的图片，保留远端删除失败的本地副本。
 	err := filepath.Walk(s.root, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}
-		if err == nil && !info.IsDir() && info.ModTime().Before(cutoffTime) {
-			return os.Remove(path)
+		if !info.IsDir() && isImagePath(path) && info.ModTime().Before(cutoffTime) {
+			rel, err := filepath.Rel(s.root, path)
+			if err != nil {
+				return err
+			}
+			if !indexed[filepath.ToSlash(rel)] {
+				return os.Remove(path)
+			}
 		}
 		return nil
 	})
 	if err == nil {
-		filepath.Walk(s.root, func(path string, info os.FileInfo, err error) error {
+		err = filepath.Walk(s.root, func(path string, info os.FileInfo, err error) error {
 			if err != nil || info.IsDir() || !strings.HasSuffix(info.Name(), "_thumbnail.png") {
 				return nil
 			}
@@ -500,23 +536,7 @@ func (s *ImageService) CleanupExpired(ctx context.Context) error {
 		s.cleanupEmptyDirs()
 	}
 	if err != nil {
-		return err
-	}
-	if s.repo == nil {
-		return nil
-	}
-	items, err := s.repo.Files(ctx, "image")
-	if err != nil {
-		return err
-	}
-	var errs []error
-	for _, item := range items {
-		if !imageCreatedBefore(item, cutoffTime) {
-			continue
-		}
-		if _, err := s.Delete(ctx, item.Path); err != nil {
-			errs = append(errs, err)
-		}
+		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
 }
