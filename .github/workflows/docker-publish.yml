@@ -22,6 +22,19 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Check frontend syntax
+        run: node --check web/index.js
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Run regression tests
+        run: >-
+          go test -run '^Test(UpdatePreservesDefaults|MailAdminLifecycle|CleanupExpired|UploadServiceCleanupExpired|ImageSave|ImageListAndSync|RegisterConfigInterval|DispatchRegisterJobs)'
+          ./internal/config ./internal/handler ./internal/service
+
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
         with:
